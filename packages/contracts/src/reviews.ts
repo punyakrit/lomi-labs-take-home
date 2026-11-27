@@ -8,6 +8,13 @@ import {
 } from './documents.ts';
 import { problemSchema } from './problem.ts';
 
+/**
+ * The correction rule the API applies (packages/core), re-exported so the web app validates a
+ * correction with the same function before sending it, without importing the domain package.
+ */
+export { MAX_CORRECTION_LENGTH, validateCorrection } from '@lomi/core';
+export type { CanonicalValue, FieldType } from '@lomi/core';
+
 // ---------------------------------------------------------------------------------------------
 // Requests
 

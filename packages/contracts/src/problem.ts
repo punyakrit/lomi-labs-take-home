@@ -11,6 +11,8 @@ export const PROBLEM_CODES = [
   'VERSION_NOT_CURRENT',
   'REVIEW_CONFLICT',
   'INTERNAL_ERROR',
+  /** Only from the web app's same-origin proxy: the API could not be reached (ADR 0014). */
+  'API_UNAVAILABLE',
 ] as const;
 
 export type ProblemCode = (typeof PROBLEM_CODES)[number];

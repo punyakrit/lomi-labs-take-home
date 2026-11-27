@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { reviewRequestSchema } from './reviews.ts';
+import { reviewRequestSchema, validateCorrection } from './reviews.ts';
 
 describe('reviewRequestSchema', () => {
   it('accepts an approval and a correction with the sequence the client last saw', () => {
@@ -40,5 +40,15 @@ describe('reviewRequestSchema', () => {
     ],
   ])('rejects %s', (_name, body) => {
     expect(reviewRequestSchema.safeParse(body).success).toBe(false);
+  });
+});
+
+describe('validateCorrection (re-exported for the web app)', () => {
+  it('is the rule the API applies', () => {
+    expect(validateCorrection('money', { amount: '6126.450', currency: 'USD' })).toEqual({
+      ok: true,
+      value: { amount: '6126.45', currency: 'USD' },
+    });
+    expect(validateCorrection('date', '2025-02-30').ok).toBe(false);
   });
 });

@@ -6,7 +6,7 @@ import {
   EXTRACTION_QUEUE,
   versionDetailSchema,
 } from '@lomi/contracts';
-import { createPrismaClient } from '@lomi/db';
+import { claimRun, createPrismaClient, failRun } from '@lomi/db';
 import { testDatabaseUrl, truncateAll } from '@lomi/db/testing';
 import { Queue } from 'bullmq';
 import type { FastifyInstance } from 'fastify';
@@ -192,8 +192,35 @@ describe('reads', () => {
         status: 'queued',
         currentVersion: expect.objectContaining({ number: 1 }) as unknown,
         progress: { pending: 0, approved: 0, corrected: 0, carriedOver: 0, total: 0 },
+        failure: null,
       }),
     ]);
+  });
+
+  it('lists a failed document with its failure reason, so the list can offer a retry', async () => {
+    await start();
+    const created = documentDetailSchema.parse(
+      (await upload({ type: 'invoice' }, 'broken.pdf')).json(),
+    );
+    const claim = await claimRun(db, created.currentVersion.run?.id ?? '', {
+      workerId: 'test',
+      leaseMs: 30_000,
+    });
+    if (claim.kind !== 'claimed') throw new Error(claim.kind);
+    await failRun(db, {
+      runId: created.currentVersion.run?.id ?? '',
+      attemptId: claim.attemptId,
+      code: 'pdf_unreadable',
+      message: 'The file could not be read as a PDF.',
+      call: null,
+    });
+    const list = documentListSchema.parse(
+      (await app.inject({ method: 'GET', url: '/documents' })).json(),
+    );
+    expect(list.documents[0]).toMatchObject({
+      status: 'failed',
+      failure: { code: 'pdf_unreadable', message: 'The file could not be read as a PDF.' },
+    });
   });
 
   it('serves any version by number, read-only, and 404 for a missing one', async () => {

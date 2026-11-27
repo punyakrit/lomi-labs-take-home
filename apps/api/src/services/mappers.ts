@@ -205,6 +205,8 @@ export function toDocumentSummary(document: DocumentListItemRecord): DocumentSum
       createdAt: iso(document.currentVersion.createdAt),
     },
     progress: document.progress,
+    failure:
+      run.failureCode === null ? null : { code: run.failureCode, message: run.failureMessage },
     createdAt: iso(document.createdAt),
     updatedAt: iso(document.updatedAt),
   };

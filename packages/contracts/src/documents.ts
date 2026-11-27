@@ -166,6 +166,8 @@ export const documentSummarySchema = z.object({
   status: documentStatusSchema,
   currentVersion: z.object({ id: z.uuid(), number: z.int().positive(), createdAt: timestamp }),
   progress: progressSchema,
+  /** Why the current version's latest run failed, when it did (shown with a retry). */
+  failure: z.object({ code: z.string(), message: z.string().nullable() }).nullable(),
   createdAt: timestamp,
   updatedAt: timestamp,
 });
@@ -185,6 +187,8 @@ export const documentDetailSchema = z.object({
   versions: z.array(versionSummarySchema),
 });
 
+export type DocumentStatus = z.infer<typeof documentStatusSchema>;
+export type RunStatus = z.infer<typeof runStatusSchema>;
 export type Run = z.infer<typeof runSchema>;
 export type Attempt = z.infer<typeof attemptSchema>;
 export type Review = z.infer<typeof reviewSchema>;
