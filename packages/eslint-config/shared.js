@@ -6,6 +6,15 @@ export const sharedRules = {
   '@typescript-eslint/no-import-type-side-effects': 'error',
   '@typescript-eslint/switch-exhaustiveness-check': 'error',
   '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
+  '@typescript-eslint/no-unused-vars': [
+    'error',
+    {
+      argsIgnorePattern: '^_',
+      varsIgnorePattern: '^_',
+      caughtErrorsIgnorePattern: '^_',
+      ignoreRestSiblings: true,
+    },
+  ],
   'no-console': 'error',
   eqeqeq: ['error', 'always'],
 };

@@ -14,6 +14,17 @@ import type { Prisma } from './generated/prisma/client.ts';
  * "Current version" means the highest version number (the newest upload, ADR 0009).
  */
 
+type Reader = Prisma.TransactionClient;
+
+/**
+ * Each read model runs in one REPEATABLE READ transaction so its several queries see a single
+ * snapshot. Without it, an upload committing between two queries made the "current" version's
+ * run look superseded (found by the concurrent-upload integration test).
+ */
+function snapshot<T>(db: PrismaClient, read: (tx: Reader) => Promise<T>): Promise<T> {
+  return db.$transaction(read, { isolationLevel: 'RepeatableRead' });
+}
+
 const runSelect = {
   id: true,
   status: true,
@@ -147,7 +158,28 @@ const headerSelect = {
 } as const satisfies Prisma.DocumentSelect;
 
 /** Documents newest first, each with its current version, latest run and review progress. */
-export async function listDocuments(db: PrismaClient): Promise<DocumentListItemRecord[]> {
+export function listDocuments(db: PrismaClient): Promise<DocumentListItemRecord[]> {
+  return snapshot(db, readDocumentList);
+}
+
+/** A document with its version history (newest first) and its current version in full. */
+export function getDocument(
+  db: PrismaClient,
+  documentId: string,
+): Promise<DocumentDetailRecord | null> {
+  return snapshot(db, (tx) => readDocument(tx, documentId));
+}
+
+/** One version of a document by number, with parsed text and values in catalogue order. */
+export function getVersion(
+  db: PrismaClient,
+  documentId: string,
+  number: number,
+): Promise<VersionDetailRecord | null> {
+  return snapshot(db, (tx) => readVersion(tx, documentId, number));
+}
+
+async function readDocumentList(db: Reader): Promise<DocumentListItemRecord[]> {
   const documents = await db.document.findMany({
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     select: {
@@ -191,11 +223,7 @@ export async function listDocuments(db: PrismaClient): Promise<DocumentListItemR
   });
 }
 
-/** A document with its version history (newest first) and its current version in full. */
-export async function getDocument(
-  db: PrismaClient,
-  documentId: string,
-): Promise<DocumentDetailRecord | null> {
+async function readDocument(db: Reader, documentId: string): Promise<DocumentDetailRecord | null> {
   const document = await db.document.findUnique({
     where: { id: documentId },
     select: {
@@ -215,7 +243,7 @@ export async function getDocument(
   });
   const current = document?.versions[0];
   if (document === null || current === undefined) return null;
-  const currentVersion = await getVersion(db, documentId, current.number);
+  const currentVersion = await readVersion(db, documentId, current.number);
   if (currentVersion === null) return null;
   return {
     ...header(document),
@@ -227,9 +255,8 @@ export async function getDocument(
   };
 }
 
-/** One version of a document by number, with parsed text and values in catalogue order. */
-export async function getVersion(
-  db: PrismaClient,
+async function readVersion(
+  db: Reader,
   documentId: string,
   number: number,
 ): Promise<VersionDetailRecord | null> {

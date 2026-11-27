@@ -1,14 +1,18 @@
 import type { FastifyInstance } from 'fastify';
 
-/** A dependency check for readiness. Resolves when healthy, rejects otherwise. */
-export type ReadinessCheck = () => Promise<void>;
+/**
+ * A dependency check for readiness. `required: false` dependencies are reported but never make
+ * the API unready: Redis is one, because uploads must work while it is down (ADR 0003).
+ */
+export interface ReadinessCheck {
+  readonly required: boolean;
+  /** Resolves when healthy, rejects otherwise. */
+  readonly check: () => Promise<void>;
+}
 
 type CheckStatus = 'ok' | 'error';
 
-/**
- * `/healthz`: the process is alive. `/readyz`: the process can serve traffic, i.e. every
- * required dependency check passes (Postgres from Step 1; Redis is deliberately not required).
- */
+/** `/healthz`: the process is alive. `/readyz`: every required dependency check passes. */
 export function registerHealthRoutes(
   app: FastifyInstance,
   readinessChecks: Readonly<Record<string, ReadinessCheck>>,
@@ -16,19 +20,21 @@ export function registerHealthRoutes(
   app.get('/healthz', () => ({ status: 'ok' }));
 
   app.get('/readyz', async (request, reply) => {
-    const entries = await Promise.all(
-      Object.entries(readinessChecks).map(async ([name, check]): Promise<[string, CheckStatus]> => {
-        try {
-          await check();
-          return [name, 'ok'];
-        } catch (error) {
-          request.log.warn({ err: error, check: name }, 'readiness check failed');
-          return [name, 'error'];
-        }
-      }),
+    const results = await Promise.all(
+      Object.entries(readinessChecks).map(
+        async ([name, { check, required }]): Promise<[string, CheckStatus, boolean]> => {
+          try {
+            await check();
+            return [name, 'ok', required];
+          } catch (error) {
+            request.log.warn({ err: error, check: name, required }, 'readiness check failed');
+            return [name, 'error', required];
+          }
+        },
+      ),
     );
-    const checks = Object.fromEntries(entries);
-    const ready = entries.every(([, status]) => status === 'ok');
+    const checks = Object.fromEntries(results.map(([name, status]) => [name, status]));
+    const ready = results.every(([, status, required]) => status === 'ok' || !required);
     return reply.code(ready ? 200 : 503).send({ status: ready ? 'ok' : 'error', checks });
   });
 }

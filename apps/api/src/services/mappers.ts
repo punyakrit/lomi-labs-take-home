@@ -1,0 +1,175 @@
+import {
+  canonicalValueSchema,
+  type DocumentDetail,
+  type DocumentSummary,
+  type Review,
+  type Run,
+  type Value,
+  type VersionDetail,
+  type VersionSummary,
+} from '@lomi/contracts';
+import { documentStatus, fieldsFor, reviewState, summariseProgress } from '@lomi/core';
+import type {
+  DocumentDetailRecord,
+  DocumentListItemRecord,
+  ReviewRecord,
+  RunRecord,
+  ValueRecord,
+  VersionDetailRecord,
+  VersionSummaryRecord,
+} from '@lomi/db';
+
+/** Maps database read models to the HTTP contracts in @lomi/contracts. */
+
+const iso = (date: Date) => date.toISOString();
+const isoOrNull = (date: Date | null) => (date === null ? null : date.toISOString());
+
+function canonical(json: unknown) {
+  return json === null ? null : canonicalValueSchema.parse(json);
+}
+
+export function toRun(run: RunRecord): Run {
+  return {
+    id: run.id,
+    status: run.status,
+    trigger: run.trigger,
+    attempts: { made: run.attemptCount, max: run.maxAttempts },
+    failure:
+      run.failureCode === null ? null : { code: run.failureCode, message: run.failureMessage },
+    lastError:
+      run.lastErrorCode === null
+        ? null
+        : { code: run.lastErrorCode, message: run.lastErrorMessage },
+    queuedAt: iso(run.queuedAt),
+    startedAt: isoOrNull(run.startedAt),
+    finishedAt: isoOrNull(run.finishedAt),
+  };
+}
+
+function toReview(review: ReviewRecord): Review {
+  return {
+    id: review.id,
+    action: review.action,
+    correctedValue: canonical(review.correctedValue),
+    note: review.note,
+    origin: review.origin,
+    carriedFromReviewId: review.carriedFromReviewId,
+    createdAt: iso(review.createdAt),
+  };
+}
+
+function toValue(documentType: VersionDetailRecord['documentType'], value: ValueRecord): Value {
+  const label =
+    fieldsFor(documentType).find((field) => field.key === value.fieldKey)?.label ?? value.fieldKey;
+  const extracted = canonical(value.value);
+  const review = value.latestReview === null ? null : toReview(value.latestReview);
+  const isGap = value.gapReason !== null;
+  return {
+    id: value.id,
+    field: value.fieldKey,
+    type: value.fieldType,
+    label,
+    status: isGap ? 'gap' : 'found',
+    value: extracted,
+    effectiveValue: review?.action === 'correct' ? review.correctedValue : extracted,
+    raw: value.raw,
+    evidence:
+      isGap ||
+      value.quote === null ||
+      value.quoteStart === null ||
+      value.quoteEnd === null ||
+      value.quoteOccurrences === null
+        ? null
+        : {
+            quote: value.quote,
+            start: value.quoteStart,
+            end: value.quoteEnd,
+            occurrences: value.quoteOccurrences,
+          },
+    gap:
+      value.gapReason === null
+        ? null
+        : {
+            reason: value.gapReason,
+            detail: value.gapDetail,
+            rejectedQuote: value.rejectedQuote,
+            rejectedRaw: value.rejectedRaw,
+          },
+    review: { state: reviewState(value.latestReview), current: review },
+    comparison: value.comparison,
+    previous:
+      value.previousValue === null
+        ? null
+        : {
+            versionNumber: value.previousValue.versionNumber,
+            value: canonical(value.previousValue.value),
+            raw: value.previousValue.raw,
+            quote: value.previousValue.quote,
+            gapReason: value.previousValue.gapReason,
+            review:
+              value.previousValue.latestReview === null
+                ? null
+                : toReview(value.previousValue.latestReview),
+          },
+  };
+}
+
+export function toVersionSummary(version: VersionSummaryRecord): VersionSummary {
+  return {
+    id: version.id,
+    number: version.number,
+    fileName: version.fileName,
+    sizeBytes: version.sizeBytes,
+    createdAt: iso(version.createdAt),
+    run: version.run === null ? null : toRun(version.run),
+  };
+}
+
+export function toVersionDetail(version: VersionDetailRecord): VersionDetail {
+  if (version.run === null) throw new Error(`Invariant violated: version ${version.id} has no run`);
+  const values = version.values.map((value) => toValue(version.documentType, value));
+  return {
+    ...toVersionSummary(version),
+    documentId: version.documentId,
+    status: version.run.status,
+    parser: version.parser,
+    text: version.parsedText,
+    values,
+    progress: summariseProgress(values.map((value) => value.review.state)),
+  };
+}
+
+export function toDocumentDetail(document: DocumentDetailRecord): DocumentDetail {
+  const { text: _text, ...currentVersion } = toVersionDetail(document.currentVersion);
+  return {
+    id: document.id,
+    type: document.type,
+    title: document.title,
+    status: documentStatus(currentVersion.status),
+    createdAt: iso(document.createdAt),
+    updatedAt: iso(document.updatedAt),
+    currentVersion,
+    versions: document.versions.map(toVersionSummary),
+  };
+}
+
+export function toDocumentSummary(document: DocumentListItemRecord): DocumentSummary {
+  const run = document.currentVersion.run;
+  if (run === null) {
+    throw new Error(`Invariant violated: version ${document.currentVersion.id} has no run`);
+  }
+  return {
+    id: document.id,
+    type: document.type,
+    title: document.title,
+    status: documentStatus(run.status),
+    currentVersion: {
+      id: document.currentVersion.id,
+      number: document.currentVersion.number,
+      createdAt: iso(document.currentVersion.createdAt),
+    },
+    progress: document.progress,
+    createdAt: iso(document.createdAt),
+    updatedAt: iso(document.updatedAt),
+  };
+}
