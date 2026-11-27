@@ -119,8 +119,24 @@ describe('ValueItem states', () => {
     expect(screen.getByText('MERIDIAN OFFICE SUPPLIES LLC')).toBeInTheDocument();
     expect(screen.getByText('Note: casing')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Change the decision/u }));
+    await user.click(screen.getByRole('button', { name: /Change decision on/u }));
     expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+  });
+
+  it('does not repeat a model note that only restates the gap reason', () => {
+    renderWithProviders(
+      <Row
+        value={makeGap({
+          gap: {
+            reason: 'not_found',
+            detail: 'Not stated in the document.',
+            rejectedQuote: null,
+            rejectedRaw: null,
+          },
+        })}
+      />,
+    );
+    expect(screen.getAllByText(/Not stated in the document/u)).toHaveLength(1);
   });
 
   it('marks a carried-over value as such and says why it carried', () => {

@@ -16,7 +16,8 @@
     "format:check": "prettier --check .",
     "check": "pnpm format:check && turbo run lint typecheck test build",
     "test:integration": "turbo run test:integration",
-    "chaos": "node scripts/chaos/run.ts"
+    "chaos": "node scripts/chaos/run.ts",
+    "e2e": "node scripts/e2e/run.ts"
   },
   "devDependencies": {
     "prettier": "3.10.1",

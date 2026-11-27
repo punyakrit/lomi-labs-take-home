@@ -8,3 +8,8 @@ fixtures/
 .turbo/
 BRIEF.md
 jd.md
+
+# Playwright output
+test-results/
+playwright-report/
+blob-report/

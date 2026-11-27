@@ -130,7 +130,7 @@ export function ValueItem({
             size="sm"
             variant="quiet"
             className="ml-auto text-xs font-normal text-muted"
-            aria-label={`Change the decision on ${value.label}`}
+            aria-label={`Change decision on ${value.label}`}
             onClick={() => {
               setChanging(true);
             }}
@@ -221,6 +221,18 @@ export function ValueItem({
   );
 }
 
+/** The model's note or the parser's reason, unless it only repeats the reason already shown. */
+function gapNote(gap: NonNullable<Value['gap']>): string | null {
+  if (gap.detail === null) return null;
+  if (gap.reason !== 'not_found' && gap.reason !== 'unparseable_value') return null;
+  const plain = (text: string) =>
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/gu, ' ')
+      .trim();
+  return plain(gap.detail) === plain(gapReasonText(gap.reason)) ? null : gap.detail;
+}
+
 function ValueBody({
   value,
   versionNumber,
@@ -278,10 +290,9 @@ function ValueBody({
       {value.gap === null ? null : (
         <div className="mt-1">
           <p className="font-medium text-gap">{gapReasonText(value.gap.reason)}</p>
-          {value.gap.detail !== null &&
-          (value.gap.reason === 'not_found' || value.gap.reason === 'unparseable_value') ? (
-            <p className="mt-0.5 text-muted">{value.gap.detail}</p>
-          ) : null}
+          {gapNote(value.gap) === null ? null : (
+            <p className="mt-0.5 text-muted">{gapNote(value.gap)}</p>
+          )}
           {value.gap.rejectedQuote === null ? null : (
             <p className="mt-1 text-xs text-muted">
               The model quoted{' '}
