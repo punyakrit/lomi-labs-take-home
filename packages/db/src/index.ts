@@ -20,4 +20,19 @@ export {
   type VersionDetailRecord,
   type VersionSummaryRecord,
 } from './queries.ts';
+export {
+  claimRun,
+  commitExtraction,
+  failRun,
+  findRunsToReconcile,
+  loadVersionFile,
+  recordFencedAttempt,
+  recordParsedText,
+  releaseRun,
+  renewLease,
+  requeueRun,
+  retryRun,
+  type ClaimResult,
+  type RetryResult,
+} from './runs.ts';
 export { seedFixtures, type SeedResult } from './seed-fixtures.ts';

@@ -35,9 +35,26 @@ const runSelect = {
   failureMessage: true,
   lastErrorCode: true,
   lastErrorMessage: true,
+  retryAt: true,
   queuedAt: true,
   startedAt: true,
   finishedAt: true,
+  attempts: {
+    orderBy: { number: 'asc' },
+    select: {
+      number: true,
+      outcome: true,
+      model: true,
+      stopReason: true,
+      inputTokens: true,
+      outputTokens: true,
+      latencyMs: true,
+      errorCode: true,
+      errorMessage: true,
+      startedAt: true,
+      finishedAt: true,
+    },
+  },
 } as const satisfies Prisma.ExtractionRunSelect;
 
 const latestRun = {

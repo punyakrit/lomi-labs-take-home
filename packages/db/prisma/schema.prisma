@@ -161,6 +161,8 @@ model ExtractionRun {
   /// Fencing token: id of the attempt that currently holds the lease (ADR 0005).
   currentAttemptId String?    @map("current_attempt_id") @db.Uuid
   leaseExpiresAt   DateTime?  @map("lease_expires_at") @db.Timestamptz(3)
+  /// Earliest time for the next attempt after a retryable error (backoff survives a Redis flush).
+  retryAt          DateTime?  @map("retry_at") @db.Timestamptz(3)
   lastErrorCode    String?    @map("last_error_code")
   lastErrorMessage String?    @map("last_error_message")
   failureCode      String?    @map("failure_code")
