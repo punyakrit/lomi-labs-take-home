@@ -23,4 +23,4 @@ Workspace packages are _compiled_ (`tsc` to `dist/`, `exports` pointing at `dist
 - Domain logic gets fast unit tests; database behaviour gets integration tests against real Postgres.
 - `contracts` is an addition to the initial plan. It removes the temptation for `web` to import `core` or `db` and keeps API and UI types in lockstep.
 - Compiled packages mean a change in `core` needs a rebuild before consumers see it; `turbo watch`/`dev` handles that locally.
-- Seven packages is more ceremony than a single app, accepted because the boundaries are part of what is evaluated and each package has one reason to change.
+- Eight workspace packages (three apps, five packages) is more ceremony than a single app, accepted because the boundaries are part of what is evaluated and each package has one reason to change.
