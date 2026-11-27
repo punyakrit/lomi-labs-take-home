@@ -3,7 +3,7 @@
 Living record of what is done, what is next and what is open. Updated at the end of every step.
 Deadline (BRIEF.md): **Sat 28 Nov 2026, 23:59 UTC**.
 
-Last updated: 2026-11-27, end of Step 4.
+Last updated: 2026-11-27, end of Step 5. Everything in BRIEF.md is built and verified; the live deployment (Step 6) waits for the owner to choose a host.
 
 ## Done
 
@@ -69,12 +69,27 @@ Bug found by a database constraint and fixed: carried-over approvals stored `cor
 
 Found and fixed while verifying: the carried-over sentence lowercased corrected values; a visually hidden table header widened the page on phones; the "Change decision" button's accessible name did not contain its visible text (axe, WCAG 2.5.3); a gap whose model note only repeated the reason showed it twice.
 
+### Step 5: README, production readiness, final review
+
+- **README** rewritten for an engineer joining: how to run it and what to click first, measured times from a fresh clone, layout, schema, the Redis/Postgres line, the open decisions, what was cut, and what changes at 10,000 documents; screenshots at the top; depth linked, not repeated.
+- **Production overlay** (`docker-compose.prod.yml`) for one 4 GB VM: Caddy 2.11.9 for TLS as the only public listener, no host ports for the API, Postgres or Redis, memory limits, Node heap caps, log rotation, restart policies, required secrets. `docs/DEPLOY.md` covers deploying, checking, operating, abuse protection and resetting the demo data.
+- **Abuse protection** (ADR 0020): per-IP rate limits on uploads (shared with new versions and retries) and on reviews, `429 RATE_LIMITED` with `Retry-After`; the client address trusted only from named proxies; a daily cap on LLM calls reserved atomically in Postgres, failing visibly with `llm_daily_limit`; the worker's readiness report shows the cap and today's count.
+- **Final review**, fixed in small commits:
+  - a race where a retry and an upload of a newer version could leave a queued run on the replaced version (a deterministic test now holds the upload open);
+  - the web proxy swallowed API failures without a log line, and reported a timeout as an outage;
+  - a value supplied for a gap was not labelled as the reviewer's (ADR 0007);
+  - polling decisions had no test;
+  - dead code (`isDocumentType`) and core exports nobody used;
+  - comments that described the build order instead of the code;
+  - DESIGN sections 6, 9, 10 and 11 out of date;
+  - a high-severity advisory in a transitive Prisma dependency (overridden to the patched release; `pnpm audit` clean);
+  - DEPLOY.md commands that only worked in bash.
+
 ## Next
 
-| Step | Scope                                                                         |
-| ---- | ----------------------------------------------------------------------------- |
-| 5    | README, Compose smoke script, final pass on docs                              |
-| 6    | Deployment behind HTTPS with the same Compose file (host chosen by the owner) |
+| Step | Scope                                                                                                       |
+| ---- | ----------------------------------------------------------------------------------------------------------- |
+| 6    | Deployment behind HTTPS with the same Compose file and `docker-compose.prod.yml` (host chosen by the owner) |
 
 ## Decisions from review (2026-11-27)
 
@@ -83,6 +98,25 @@ Found and fixed while verifying: the carried-over sentence lowercased corrected 
 - The owner adds `ANTHROPIC_API_KEY` to `.env` before Step 2; it is never read or printed here.
 - Repository: private `punyakrit/lomi-labs-take-home`, public at submission.
 - A live deployment is in scope as the last step.
+
+## Deviations in Step 5
+
+- **The overlay adds Caddy.** A plain VM needs TLS termination, and Caddy is also what makes the client address trustworthy for rate limits. The web app is the only application it routes to.
+- **`TRUSTED_PROXIES` instead of a hop count.** Fastify 5.12 rejects hop-count trust because a direct client can spoof the header; trust is by proxy address.
+- **A shared in-memory rate-limit store.** The plugin's own memory store keeps one store per route, so uploads, versions and retries would not share a budget; Redis stays jobs-only.
+- **`effect` overridden to 3.22.1** for a ReDoS advisory in Prisma's config loader, after verifying generate, migrate deploy and migrate diff with it.
+
+## Left as is, with reasons
+
+- **No authentication or reviewer identity**: a non-goal in the brief. Next step: a `reviewed_by` column and auth in front.
+- **Rate-limit counters live in the API's memory**: they reset on restart and count per instance. One instance serves the demo, and Redis must hold only jobs; a shared store comes with a second instance.
+- **No Content-Security-Policy header**: Next.js injects inline scripts, so a strict CSP needs per-request nonces and dynamic rendering of every page. Caddy sets HSTS, `nosniff` and a referrer policy.
+- **Document data is fetched in the browser, not rendered on the server**: one data path for polling and cache updates (ADR 0019), at the cost of a brief loading state.
+- **At 1024 px the invoice's long dashed lines wrap** in the text panel (browsers may break after a hyphen); from 1280 px they fit.
+- **BullMQ 6.7.10 pulls in the deprecated `node-abort-controller`**: a warning, not a vulnerability; it goes when BullMQ drops it.
+- **Prisma stays on 7.10.1**: 8.0 is a release candidate. The `effect` override comes out when a Prisma release depends on the patched version.
+- **The golden file fixes one acceptable quote per field.** The real model sometimes quotes a longer verbatim passage, for example 7 of 16 fields on the clean-clone run. Values matched 16/16, and every quote was verified verbatim at its offsets. The evidence rule accepts any verbatim passage, so quote wording is not scored.
+- **The end-to-end test changes seeded data**, so it needs a freshly seeded stack; `pnpm e2e` creates one, and CI runs it on the stack it just started.
 
 ## Deviations in Step 4
 
@@ -120,6 +154,24 @@ Found and fixed while verifying: the carried-over sentence lowercased corrected 
 ## Open questions
 
 None at the moment.
+
+## Step 5 verification
+
+Run on 2026-11-27 from a fresh `git clone` of `b59b357` from GitHub, with the development stack stopped.
+
+| Check                                                              | Result                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm install --frozen-lockfile`                                   | exit 0; 679 packages, 3.2 s (warm pnpm store)                                                                                                                                                                                                                                                                                     |
+| `pnpm check`                                                       | exit 0; 27/27 tasks, 0 cached, 11.1 s (turbo). Unit tests: core 138, web 52, api 40, worker 24, contracts 23, db 8, tsconfig 3, eslint-config 3 (291)                                                                                                                                                                             |
+| `pnpm test:integration` (Postgres and Redis from Compose)          | exit 0; db 68, worker 26, api 19 (113)                                                                                                                                                                                                                                                                                            |
+| `pnpm e2e` (own Compose project, fake LLM)                         | 3/3 Playwright tests passed with axe clean; 40 s including the stack                                                                                                                                                                                                                                                              |
+| `pnpm chaos`                                                       | 7/7 scenarios passed (restart, kill, FLUSHALL, Redis down at upload, double retry, a new version mid-run, two revisions mid-run with the worker killed); 161 s                                                                                                                                                                    |
+| `docker compose up --build --wait`, real model (Claude Sonnet 5.5) | exit 0 in 6 s (warm Docker cache); all three seeded documents extracted 4 s after the stack was healthy; 16/16 values match the golden file and 16/16 quotes are verbatim at their stored offsets; worker `/readyz` `{"provider":"anthropic","model":"claude-sonnet-5-5","configured":true,"dailyCallLimit":null,"callsToday":3}` |
+| DEPLOY.md reset procedure (on that stack)                          | 4 documents truncated; the seed created the 3 fixtures again; all 3 extracted again; the daily call counter kept (7)                                                                                                                                                                                                              |
+| Production overlay                                                 | `docker compose config` merges; created containers have the memory limits, no host ports, `unless-stopped`, json-file 10m × 3; missing `SITE_ADDRESS` or `POSTGRES_PASSWORD` stops Compose with a message; `caddy validate` accepts the Caddyfile                                                                                 |
+| Cold timings (GitHub Actions run `46037808217`)                    | `pnpm install` 16 s, `pnpm check` 78 s, image build 171 s, stack start 21 s                                                                                                                                                                                                                                                       |
+| `pnpm audit --prod`                                                | no known vulnerabilities                                                                                                                                                                                                                                                                                                          |
+| GitHub Actions                                                     | CI_RESULT                                                                                                                                                                                                                                                                                                                         |
 
 ## Step 4 verification
 
