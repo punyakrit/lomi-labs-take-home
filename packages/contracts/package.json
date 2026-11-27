@@ -1,0 +1,35 @@
+{
+  "name": "@lomi/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Zod schemas for HTTP requests/responses and queue payloads, shared by api, worker and web.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@lomi/core": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@lomi/eslint-config": "workspace:*",
+    "@lomi/tsconfig": "workspace:*",
+    "@types/node": "24.19.4",
+    "eslint": "10.15.0",
+    "typescript": "6.0.3",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}
