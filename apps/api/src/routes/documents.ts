@@ -6,22 +6,12 @@ import {
   versionDetailSchema,
   versionParamsSchema,
 } from '@lomi/contracts';
-import type { FastifyInstance, FastifyReply } from 'fastify';
-import type { z } from 'zod';
+import type { FastifyInstance } from 'fastify';
 
 import { readPdfUpload } from '../http/multipart.ts';
 import { parseInput, problems } from '../http/problem.ts';
+import { send } from '../http/send.ts';
 import type { DocumentService } from '../services/documents.ts';
-
-/** Responses are validated against the contract before they leave (a mismatch is a 500). */
-function send<Schema extends z.ZodType>(
-  reply: FastifyReply,
-  status: number,
-  schema: Schema,
-  body: z.infer<Schema>,
-): FastifyReply {
-  return reply.code(status).send(schema.parse(body));
-}
 
 /** Routes parse input, call the service and map the result to HTTP; nothing else. */
 export function registerDocumentRoutes(

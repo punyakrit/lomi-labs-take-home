@@ -1,4 +1,7 @@
+import { livenessSchema, readinessSchema } from '@lomi/contracts';
 import type { FastifyInstance } from 'fastify';
+
+import { send } from '../http/send.ts';
 
 /**
  * A dependency check for readiness. `required: false` dependencies are reported but never make
@@ -17,7 +20,7 @@ export function registerHealthRoutes(
   app: FastifyInstance,
   readinessChecks: Readonly<Record<string, ReadinessCheck>>,
 ): void {
-  app.get('/healthz', () => ({ status: 'ok' }));
+  app.get('/healthz', (_request, reply) => send(reply, 200, livenessSchema, { status: 'ok' }));
 
   app.get('/readyz', async (request, reply) => {
     const results = await Promise.all(
@@ -35,6 +38,9 @@ export function registerHealthRoutes(
     );
     const checks = Object.fromEntries(results.map(([name, status]) => [name, status]));
     const ready = results.every(([, status, required]) => status === 'ok' || !required);
-    return reply.code(ready ? 200 : 503).send({ status: ready ? 'ok' : 'error', checks });
+    return send(reply, ready ? 200 : 503, readinessSchema, {
+      status: ready ? 'ok' : 'error',
+      checks,
+    });
   });
 }

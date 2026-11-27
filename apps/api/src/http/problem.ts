@@ -1,8 +1,10 @@
 import {
   PROBLEM_CONTENT_TYPE,
   problemSchema,
+  reviewedValueSchema,
   type Problem,
   type ProblemCode,
+  type ReviewedValue,
 } from '@lomi/contracts';
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
@@ -19,6 +21,8 @@ export class ProblemError extends Error {
   readonly title: string;
   readonly detail: string | undefined;
   readonly errors: readonly FieldIssue[] | undefined;
+  /** RFC 9457 extension members, already validated against their contract schema. */
+  readonly extensions: Readonly<Record<string, unknown>>;
 
   constructor(
     status: number,
@@ -26,6 +30,7 @@ export class ProblemError extends Error {
     title: string,
     detail?: string,
     errors?: readonly FieldIssue[],
+    extensions: Readonly<Record<string, unknown>> = {},
   ) {
     super(detail ?? title);
     this.name = 'ProblemError';
@@ -34,6 +39,7 @@ export class ProblemError extends Error {
     this.title = title;
     this.detail = detail;
     this.errors = errors;
+    this.extensions = extensions;
   }
 }
 
@@ -58,6 +64,22 @@ export const problems = {
       'RUN_NOT_RETRYABLE',
       'Run not retryable',
       `Only a failed extraction can be retried; the latest run of the newest version is ${status}.`,
+    ),
+  versionNotCurrent: (versionNumber: number, currentVersionNumber: number) =>
+    new ProblemError(
+      409,
+      'VERSION_NOT_CURRENT',
+      'Version not current',
+      `This value belongs to version ${String(versionNumber)}; only values of the current version ${String(currentVersionNumber)} can be reviewed.`,
+    ),
+  reviewConflict: (value: ReviewedValue) =>
+    new ProblemError(
+      409,
+      'REVIEW_CONFLICT',
+      'Review conflict',
+      'The value was reviewed since the state you sent; reload it and decide again.',
+      undefined,
+      { value: reviewedValueSchema.parse(value) },
     ),
 };
 
@@ -103,7 +125,7 @@ function toProblemError(error: unknown): ProblemError | null {
 }
 
 function render(error: ProblemError, request: FastifyRequest): Problem {
-  return problemSchema.parse({
+  const problem = problemSchema.parse({
     type: `/problems/${error.code.toLowerCase().replaceAll('_', '-')}`,
     title: error.title,
     status: error.status,
@@ -112,6 +134,7 @@ function render(error: ProblemError, request: FastifyRequest): Problem {
     code: error.code,
     errors: error.errors,
   });
+  return { ...error.extensions, ...problem };
 }
 
 function send(reply: FastifyReply, request: FastifyRequest, error: ProblemError): FastifyReply {

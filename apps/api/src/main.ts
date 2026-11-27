@@ -1,13 +1,22 @@
+import { readFileSync } from 'node:fs';
+
 import { createPrismaClient } from '@lomi/db';
 import { pino } from 'pino';
+import { z } from 'zod';
 
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { createBullmqDispatcher } from './queue/dispatcher.ts';
 import { createDocumentService } from './services/documents.ts';
+import { createReviewService } from './services/reviews.ts';
 
 /** Composition root: configuration, infrastructure, service, HTTP server, shutdown. */
 const config = loadConfig();
+
+// One level above both src/ (development) and dist/ (images): the package's own manifest.
+const { version: apiVersion } = z
+  .object({ version: z.string() })
+  .parse(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')));
 
 const logger = pino({
   level: config.LOG_LEVEL,
@@ -30,7 +39,9 @@ if (!(await dispatcher.waitUntilReady(5_000))) {
 const app = await buildApp({
   logger,
   documents: createDocumentService({ db, dispatcher }),
+  reviews: createReviewService({ db }),
   maxUploadBytes: config.MAX_UPLOAD_BYTES,
+  apiVersion,
   readinessChecks: {
     postgres: {
       required: true,

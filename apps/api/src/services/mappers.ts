@@ -1,8 +1,10 @@
 import {
   canonicalValueSchema,
   type DocumentDetail,
+  type DocumentProgress,
   type DocumentSummary,
   type Review,
+  type ReviewedValue,
   type Run,
   type Value,
   type VersionDetail,
@@ -12,8 +14,10 @@ import { documentStatus, fieldsFor, reviewState, summariseProgress } from '@lomi
 import type {
   DocumentDetailRecord,
   DocumentListItemRecord,
+  ProgressRecord,
   ReviewRecord,
   RunRecord,
+  ValueDetailRecord,
   ValueRecord,
   VersionDetailRecord,
   VersionSummaryRecord,
@@ -64,9 +68,18 @@ export function toRun(run: RunRecord, { isCurrent }: { isCurrent: boolean }): Ru
   };
 }
 
+/** Review sequences are BIGINT; JSON numbers are exact up to 2^53, far beyond any real count. */
+export function toSequence(sequence: bigint): number {
+  const value = Number(sequence);
+  if (!Number.isSafeInteger(value))
+    throw new Error(`Review sequence ${String(sequence)} overflows`);
+  return value;
+}
+
 function toReview(review: ReviewRecord): Review {
   return {
     id: review.id,
+    sequence: toSequence(review.sequence),
     action: review.action,
     correctedValue: canonical(review.correctedValue),
     note: review.note,
@@ -194,5 +207,26 @@ export function toDocumentSummary(document: DocumentListItemRecord): DocumentSum
     progress: document.progress,
     createdAt: iso(document.createdAt),
     updatedAt: iso(document.updatedAt),
+  };
+}
+
+export function toReviewedValue(record: ValueDetailRecord): ReviewedValue {
+  return {
+    ...toValue(record.documentType, record),
+    documentId: record.documentId,
+    versionNumber: record.versionNumber,
+    isCurrent: record.isCurrent,
+  };
+}
+
+export function toDocumentProgress(record: ProgressRecord): DocumentProgress {
+  if (record.runStatus === null) {
+    throw new Error(`Invariant violated: version ${String(record.versionNumber)} has no run`);
+  }
+  return {
+    documentId: record.documentId,
+    versionNumber: record.versionNumber,
+    status: documentStatus(record.runStatus),
+    ...record.progress,
   };
 }

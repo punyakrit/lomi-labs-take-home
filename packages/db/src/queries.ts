@@ -152,6 +152,7 @@ export interface VersionDetailRecord extends VersionSummaryRecord {
 /** One value with the version it belongs to (the review endpoint's response). */
 export interface ValueDetailRecord extends ValueRecord {
   readonly documentId: string;
+  readonly documentType: DocumentType;
   readonly versionNumber: number;
   readonly isCurrent: boolean;
 }
@@ -227,7 +228,7 @@ export function getValue(db: PrismaClient, valueId: string): Promise<ValueDetail
           select: {
             number: true,
             documentId: true,
-            document: { select: { latestVersionNumber: true } },
+            document: { select: { type: true, latestVersionNumber: true } },
           },
         },
       },
@@ -237,6 +238,7 @@ export function getValue(db: PrismaClient, valueId: string): Promise<ValueDetail
     return {
       ...toValueRecord(value),
       documentId: version.documentId,
+      documentType: version.document.type,
       versionNumber: version.number,
       isCurrent: version.number === version.document.latestVersionNumber,
     };
