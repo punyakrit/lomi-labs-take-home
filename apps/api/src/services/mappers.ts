@@ -28,7 +28,8 @@ function canonical(json: unknown) {
   return json === null ? null : canonicalValueSchema.parse(json);
 }
 
-export function toRun(run: RunRecord): Run {
+/** `isCurrent`: the run belongs to the newest version, the only one that can be retried. */
+export function toRun(run: RunRecord, { isCurrent }: { isCurrent: boolean }): Run {
   return {
     id: run.id,
     status: run.status,
@@ -40,9 +41,26 @@ export function toRun(run: RunRecord): Run {
       run.lastErrorCode === null
         ? null
         : { code: run.lastErrorCode, message: run.lastErrorMessage },
+    retryAt: isoOrNull(run.retryAt),
+    retryable: isCurrent && run.status === 'failed',
     queuedAt: iso(run.queuedAt),
     startedAt: isoOrNull(run.startedAt),
     finishedAt: isoOrNull(run.finishedAt),
+    attemptLog: run.attempts.map((attempt) => ({
+      number: attempt.number,
+      outcome: attempt.outcome,
+      model: attempt.model,
+      stopReason: attempt.stopReason,
+      inputTokens: attempt.inputTokens,
+      outputTokens: attempt.outputTokens,
+      latencyMs: attempt.latencyMs,
+      error:
+        attempt.errorCode === null
+          ? null
+          : { code: attempt.errorCode, message: attempt.errorMessage },
+      startedAt: iso(attempt.startedAt),
+      finishedAt: isoOrNull(attempt.finishedAt),
+    })),
   };
 }
 
@@ -114,14 +132,17 @@ function toValue(documentType: VersionDetailRecord['documentType'], value: Value
   };
 }
 
-export function toVersionSummary(version: VersionSummaryRecord): VersionSummary {
+export function toVersionSummary(
+  version: VersionSummaryRecord,
+  { isCurrent }: { isCurrent: boolean },
+): VersionSummary {
   return {
     id: version.id,
     number: version.number,
     fileName: version.fileName,
     sizeBytes: version.sizeBytes,
     createdAt: iso(version.createdAt),
-    run: version.run === null ? null : toRun(version.run),
+    run: version.run === null ? null : toRun(version.run, { isCurrent }),
   };
 }
 
@@ -129,7 +150,7 @@ export function toVersionDetail(version: VersionDetailRecord): VersionDetail {
   if (version.run === null) throw new Error(`Invariant violated: version ${version.id} has no run`);
   const values = version.values.map((value) => toValue(version.documentType, value));
   return {
-    ...toVersionSummary(version),
+    ...toVersionSummary(version, { isCurrent: version.isCurrent }),
     documentId: version.documentId,
     status: version.run.status,
     parser: version.parser,
@@ -149,7 +170,9 @@ export function toDocumentDetail(document: DocumentDetailRecord): DocumentDetail
     createdAt: iso(document.createdAt),
     updatedAt: iso(document.updatedAt),
     currentVersion,
-    versions: document.versions.map(toVersionSummary),
+    versions: document.versions.map((version) =>
+      toVersionSummary(version, { isCurrent: version.id === document.currentVersion.id }),
+    ),
   };
 }
 

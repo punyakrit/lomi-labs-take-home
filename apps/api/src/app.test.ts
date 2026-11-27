@@ -15,9 +15,12 @@ const run = {
   attempts: { made: 0, max: 3 },
   failure: null,
   lastError: null,
+  retryAt: null,
+  retryable: false,
   queuedAt: at,
   startedAt: null,
   finishedAt: null,
+  attemptLog: [],
 };
 const detail: DocumentDetail = {
   id,
@@ -58,6 +61,7 @@ function fakeService(overrides: Partial<DocumentService> = {}): DocumentService 
     list: vi.fn(() => Promise.resolve({ documents: [] })),
     get: vi.fn(() => Promise.resolve(null)),
     getVersion: vi.fn(() => Promise.resolve(null)),
+    retry: vi.fn(() => Promise.resolve({ kind: 'missing' as const })),
     ...overrides,
   };
 }
@@ -245,5 +249,36 @@ describe('POST /documents validation', () => {
       title: 'Meridian invoice',
       file: { fileName: 'invoice-001.pdf', bytes: pdfBytes('ok') },
     });
+  });
+});
+
+describe('POST /documents/:id/retry', () => {
+  it('returns 202 with the document when a new run was queued', async () => {
+    app = await buildApp({
+      documents: fakeService({
+        retry: () => Promise.resolve({ kind: 'retried', document: detail }),
+      }),
+    });
+    const response = await app.inject({ method: 'POST', url: `/documents/${id}/retry` });
+    expect(response.statusCode).toBe(202);
+    expect(response.json()).toMatchObject({ id, status: 'queued' });
+  });
+
+  it('returns 409 RUN_NOT_RETRYABLE unless the latest run failed', async () => {
+    app = await buildApp({
+      documents: fakeService({
+        retry: () => Promise.resolve({ kind: 'not_retryable', status: 'extracting' }),
+      }),
+    });
+    const response = await app.inject({ method: 'POST', url: `/documents/${id}/retry` });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ code: 'RUN_NOT_RETRYABLE' });
+    expect(response.json<{ detail: string }>().detail).toMatch(/extracting/u);
+  });
+
+  it('returns 404 for an unknown document', async () => {
+    app = await buildApp({ documents: fakeService() });
+    const response = await app.inject({ method: 'POST', url: `/documents/${id}/retry` });
+    expect(response.statusCode).toBe(404);
   });
 });

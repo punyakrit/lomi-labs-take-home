@@ -6,6 +6,7 @@ import {
   getDocument,
   getVersion,
   listDocuments,
+  retryRun,
   type PdfFile,
   type PrismaClient,
 } from '@lomi/db';
@@ -24,12 +25,19 @@ export interface NewVersionOutcome {
   readonly versionNumber: number;
 }
 
+export type RetryOutcome =
+  | { readonly kind: 'retried'; readonly document: DocumentDetail }
+  | { readonly kind: 'not_retryable'; readonly status: string }
+  | { readonly kind: 'missing' };
+
 export interface DocumentService {
   create(command: CreateDocumentCommand): Promise<DocumentDetail>;
   addVersion(documentId: string, file: PdfFile): Promise<NewVersionOutcome | null>;
   list(): Promise<DocumentList>;
   get(documentId: string): Promise<DocumentDetail | null>;
   getVersion(documentId: string, number: number): Promise<VersionDetail | null>;
+  /** A new run for the newest version when its latest run failed; the failed run is kept. */
+  retry(documentId: string): Promise<RetryOutcome>;
 }
 
 /**
@@ -80,6 +88,13 @@ export function createDocumentService(deps: {
     async getVersion(documentId, number) {
       const version = await getVersion(db, documentId, number);
       return version === null ? null : toVersionDetail(version);
+    },
+
+    async retry(documentId) {
+      const result = await retryRun(db, documentId);
+      if (result.kind !== 'retried') return result;
+      await dispatcher.dispatch(result.runId);
+      return { kind: 'retried', document: await readBack(documentId) };
     },
   };
 }

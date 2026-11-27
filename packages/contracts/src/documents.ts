@@ -42,16 +42,38 @@ export const moneyValueSchema = z.object({ amount: z.string(), currency: z.strin
 /** Canonical values (packages/core normalise.ts): a string, or money. */
 export const canonicalValueSchema = z.union([z.string(), moneyValueSchema]);
 
+/** One claim of a run by a worker, with its model call metrics (the full log stays in Postgres). */
+export const attemptSchema = z.object({
+  number: z.int().positive(),
+  outcome: z
+    .enum(['succeeded', 'retryable_error', 'failed', 'lease_lost', 'superseded', 'released'])
+    .nullable(),
+  model: z.string().nullable(),
+  stopReason: z.string().nullable(),
+  inputTokens: z.int().nonnegative().nullable(),
+  outputTokens: z.int().nonnegative().nullable(),
+  latencyMs: z.int().nonnegative().nullable(),
+  error: z.object({ code: z.string(), message: z.string().nullable() }).nullable(),
+  startedAt: timestamp,
+  finishedAt: timestamp.nullable(),
+});
+
 export const runSchema = z.object({
   id: z.uuid(),
   status: runStatusSchema,
   trigger: z.enum(['upload', 'seed', 'retry']),
+  /** Attempts counted against the budget, and the budget. */
   attempts: z.object({ made: z.int().nonnegative(), max: z.int().positive() }),
   failure: z.object({ code: z.string(), message: z.string().nullable() }).nullable(),
   lastError: z.object({ code: z.string(), message: z.string().nullable() }).nullable(),
+  /** When a run waiting after a retryable error will be tried again. */
+  retryAt: timestamp.nullable(),
+  /** A failed run can be retried from the newest version (POST /documents/:id/retry). */
+  retryable: z.boolean(),
   queuedAt: timestamp,
   startedAt: timestamp.nullable(),
   finishedAt: timestamp.nullable(),
+  attemptLog: z.array(attemptSchema),
 });
 
 export const reviewSchema = z.object({
@@ -161,6 +183,7 @@ export const documentDetailSchema = z.object({
 });
 
 export type Run = z.infer<typeof runSchema>;
+export type Attempt = z.infer<typeof attemptSchema>;
 export type Review = z.infer<typeof reviewSchema>;
 export type Value = z.infer<typeof valueSchema>;
 export type Progress = z.infer<typeof progressSchema>;

@@ -139,6 +139,8 @@ export interface VersionSummaryRecord {
 
 export interface VersionDetailRecord extends VersionSummaryRecord {
   readonly documentId: string;
+  /** Whether this is the document's newest version. */
+  readonly isCurrent: boolean;
   readonly documentType: DocumentType;
   readonly sha256: string;
   readonly parsedText: string | null;
@@ -289,7 +291,7 @@ async function readVersion(
       createdAt: true,
       parsedText: true,
       parser: true,
-      document: { select: { type: true } },
+      document: { select: { type: true, latestVersionNumber: true } },
       runs: latestRun,
       values: { select: valueSelect },
     },
@@ -303,7 +305,13 @@ async function readVersion(
     .map(toValueRecord);
 
   const { document, runs, ...rest } = version;
-  return { ...rest, documentType: document.type, run: runs[0] ?? null, values };
+  return {
+    ...rest,
+    documentType: document.type,
+    isCurrent: rest.number === document.latestVersionNumber,
+    run: runs[0] ?? null,
+    values,
+  };
 }
 
 function header(document: Prisma.DocumentGetPayload<{ select: typeof headerSelect }>) {

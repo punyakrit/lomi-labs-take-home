@@ -216,3 +216,105 @@ describe('reads', () => {
     expect(missing.statusCode).toBe(404);
   });
 });
+
+describe('POST /documents/:id/retry', () => {
+  async function failCurrentRun(documentId: string) {
+    const document = documentDetailSchema.parse(
+      (await app.inject({ method: 'GET', url: `/documents/${documentId}` })).json(),
+    );
+    const runId = document.currentVersion.run?.id ?? '';
+    await db.extractionRun.update({
+      where: { id: runId },
+      data: {
+        status: 'failed',
+        failureCode: 'llm_not_configured',
+        failureMessage: 'No key',
+        finishedAt: new Date(),
+      },
+    });
+    return runId;
+  }
+
+  it('queues a new run for a failed document and enqueues it, keeping the failed run as history', async () => {
+    await start();
+    const document = documentDetailSchema.parse(
+      (await upload({ type: 'invoice' }, 'invoice.pdf')).json(),
+    );
+    const failedRunId = await failCurrentRun(document.id);
+    const failed = documentDetailSchema.parse(
+      (await app.inject({ method: 'GET', url: `/documents/${document.id}` })).json(),
+    );
+    expect(failed.status).toBe('failed');
+    expect(failed.currentVersion.run).toMatchObject({
+      retryable: true,
+      failure: { code: 'llm_not_configured' },
+    });
+
+    const response = await app.inject({ method: 'POST', url: `/documents/${document.id}/retry` });
+    expect(response.statusCode).toBe(202);
+    const retried = documentDetailSchema.parse(response.json());
+    expect(retried.status).toBe('queued');
+    const newRunId = retried.currentVersion.run?.id ?? '';
+    expect(newRunId).not.toBe(failedRunId);
+    expect(retried.currentVersion.run).toMatchObject({ trigger: 'retry', retryable: false });
+    expect(await queue.getJob(newRunId)).toBeDefined();
+    await expect(
+      db.extractionRun.findUniqueOrThrow({ where: { id: failedRunId } }),
+    ).resolves.toMatchObject({ status: 'failed' });
+  });
+
+  it('refuses to retry a run that has not failed', async () => {
+    await start();
+    const document = documentDetailSchema.parse(
+      (await upload({ type: 'invoice' }, 'invoice.pdf')).json(),
+    );
+    const response = await app.inject({ method: 'POST', url: `/documents/${document.id}/retry` });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ code: 'RUN_NOT_RETRYABLE' });
+  });
+
+  it('creates exactly one run when the user double-clicks retry', async () => {
+    await start();
+    const document = documentDetailSchema.parse(
+      (await upload({ type: 'invoice' }, 'invoice.pdf')).json(),
+    );
+    await failCurrentRun(document.id);
+    const responses = await Promise.all([
+      app.inject({ method: 'POST', url: `/documents/${document.id}/retry` }),
+      app.inject({ method: 'POST', url: `/documents/${document.id}/retry` }),
+    ]);
+    expect(responses.map((response) => response.statusCode).sort()).toEqual([202, 409]);
+    expect(await db.extractionRun.count()).toBe(2);
+  });
+
+  it('exposes attempt details on the current run', async () => {
+    await start();
+    const document = documentDetailSchema.parse(
+      (await upload({ type: 'invoice' }, 'invoice.pdf')).json(),
+    );
+    const runId = document.currentVersion.run?.id ?? '';
+    await db.extractionAttempt.create({
+      data: {
+        runId,
+        number: 1,
+        workerId: 'w',
+        outcome: 'retryable_error',
+        model: 'claude-sonnet-5-5',
+        errorCode: 'llm_overloaded',
+        errorMessage: '529',
+        latencyMs: 12,
+      },
+    });
+    const detail = documentDetailSchema.parse(
+      (await app.inject({ method: 'GET', url: `/documents/${document.id}` })).json(),
+    );
+    expect(detail.currentVersion.run?.attemptLog).toEqual([
+      expect.objectContaining({
+        number: 1,
+        outcome: 'retryable_error',
+        model: 'claude-sonnet-5-5',
+        error: { code: 'llm_overloaded', message: '529' },
+      }),
+    ]);
+  });
+});

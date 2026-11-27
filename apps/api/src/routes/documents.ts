@@ -45,6 +45,14 @@ export function registerDocumentRoutes(
     return send(reply, 201, documentDetailSchema, outcome.document);
   });
 
+  app.post('/documents/:id/retry', async (request, reply) => {
+    const { id } = parseInput(documentParamsSchema, request.params);
+    const outcome = await service.retry(id);
+    if (outcome.kind === 'missing') throw problems.notFound(`Document ${id} does not exist.`);
+    if (outcome.kind === 'not_retryable') throw problems.notRetryable(outcome.status);
+    return send(reply, 202, documentDetailSchema, outcome.document);
+  });
+
   app.get('/documents', async (_request, reply) => {
     return send(reply, 200, documentListSchema, await service.list());
   });

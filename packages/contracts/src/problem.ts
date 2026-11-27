@@ -7,6 +7,7 @@ export const PROBLEM_CODES = [
   'UNSUPPORTED_MEDIA_TYPE',
   'PAYLOAD_TOO_LARGE',
   'NOT_A_PDF',
+  'RUN_NOT_RETRYABLE',
   'INTERNAL_ERROR',
 ] as const;
 

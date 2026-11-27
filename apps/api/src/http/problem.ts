@@ -52,6 +52,13 @@ export const problems = {
     ),
   tooLarge: (detail: string) =>
     new ProblemError(413, 'PAYLOAD_TOO_LARGE', 'Payload too large', detail),
+  notRetryable: (status: string) =>
+    new ProblemError(
+      409,
+      'RUN_NOT_RETRYABLE',
+      'Run not retryable',
+      `Only a failed extraction can be retried; the latest run of the newest version is ${status}.`,
+    ),
 };
 
 /** Parses request input with a zod schema; failures become a 400 listing each field. */
