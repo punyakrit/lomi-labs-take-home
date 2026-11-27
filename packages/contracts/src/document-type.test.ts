@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { documentTypeSchema } from './document-type.ts';
+import { documentTypeSchema } from './documents.ts';
 
 describe('documentTypeSchema', () => {
   it('accepts every document type from @lomi/core', () => {

@@ -43,3 +43,10 @@ export {
   type ModelFieldOutput,
   type ValidatedField,
 } from './validate-field.ts';
+export {
+  DOCUMENT_STATUSES,
+  RUN_STATUSES,
+  documentStatus,
+  type DocumentStatus,
+  type RunStatus,
+} from './run-status.ts';
