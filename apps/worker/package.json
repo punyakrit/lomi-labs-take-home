@@ -1,0 +1,31 @@
+{
+  "name": "@lomi/worker",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Extraction worker: claims runs, parses PDFs, calls the LLM, commits evidence-checked values; reconciles Postgres with the queue.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "dev": "node --watch --env-file-if-exists=../../.env src/main.ts",
+    "start": "node --enable-source-maps dist/main.js"
+  },
+  "dependencies": {
+    "pino": "10.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@lomi/eslint-config": "workspace:*",
+    "@lomi/tsconfig": "workspace:*",
+    "@types/node": "24.19.4",
+    "eslint": "10.15.0",
+    "typescript": "6.0.3",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}
