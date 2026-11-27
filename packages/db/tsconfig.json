@@ -1,0 +1,3 @@
+{
+  "extends": "@lomi/tsconfig/node.json"
+}
