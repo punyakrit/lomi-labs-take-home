@@ -1,4 +1,5 @@
 import {
+  COMPARISONS,
   DOCUMENT_STATUSES,
   DOCUMENT_TYPES,
   FIELD_TYPES,
@@ -78,6 +79,8 @@ export const runSchema = z.object({
 
 export const reviewSchema = z.object({
   id: z.uuid(),
+  /** Global insertion order; the latest per value is effective. Send it back as expectedSequence. */
+  sequence: z.int().positive(),
   action: z.enum(REVIEW_ACTIONS),
   correctedValue: canonicalValueSchema.nullable(),
   note: z.string().nullable(),
@@ -122,7 +125,7 @@ export const valueSchema = z.object({
     })
     .nullable(),
   review: z.object({ state: z.enum(REVIEW_STATES), current: reviewSchema.nullable() }),
-  comparison: z.enum(['new', 'unchanged', 'changed', 'not_comparable']),
+  comparison: z.enum(COMPARISONS),
   previous: z
     .object({
       versionNumber: z.int().positive(),

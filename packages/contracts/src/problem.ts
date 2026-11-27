@@ -8,6 +8,8 @@ export const PROBLEM_CODES = [
   'PAYLOAD_TOO_LARGE',
   'NOT_A_PDF',
   'RUN_NOT_RETRYABLE',
+  'VERSION_NOT_CURRENT',
+  'REVIEW_CONFLICT',
   'INTERNAL_ERROR',
 ] as const;
 
