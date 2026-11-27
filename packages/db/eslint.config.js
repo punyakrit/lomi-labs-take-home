@@ -1,7 +1,7 @@
 import { restrictImports } from '@lomi/eslint-config/boundaries';
 import { nodeConfig } from '@lomi/eslint-config/node';
 
-export default [
+const config = [
   ...nodeConfig({ tsconfigRootDir: import.meta.dirname }),
   restrictImports({
     forbidden: [
@@ -17,3 +17,5 @@ export default [
     message: 'packages/db is data access only: no HTTP, queue or UI code (ADR 0001).',
   }),
 ];
+
+export default config;
