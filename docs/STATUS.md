@@ -3,7 +3,7 @@
 Living record of what is done, what is next and what is open. Updated at the end of every step.
 Deadline (BRIEF.md): **Sat 28 Nov 2026, 23:59 UTC**.
 
-Last updated: 2026-11-27, end of Step 1.
+Last updated: 2026-11-27, end of Step 2.
 
 ## Done
 
@@ -35,15 +35,26 @@ Bugs found by the new tests and fixed:
 - The BullMQ queue never enqueued anything: `skipWaitingForReady` plus a disabled offline queue made BullMQ's start-up `INFO` fail, and BullMQ caches that failure. The dispatcher now lets BullMQ wait for the connection and defers at once when Redis is not connected.
 - The append-only triggers first raised SQLSTATE `restrict_violation`, which Prisma reports as a foreign-key error (P2003). They now raise the default `raise_exception`.
 
+### Step 2: worker, extraction and every failure mode
+
+- **Worker** (`apps/worker`): BullMQ consumer of `{ runId }` jobs; guarded claim, lease with heartbeat (aborts the model call when the lease is lost or the run superseded), fenced commit; reconciler on start and every 10 s, honouring `retry_at`; finished jobs removed; graceful shutdown waits a grace period, then cancels and releases leases without spending an attempt.
+- **Retries**: budget of 3 counted in Postgres; exponential backoff stored as `extraction_run.retry_at` (new migration) and applied with `moveToDelayed` + `DelayedError`.
+- **Parsing**: unpdf inside the run, `parsed_text` written once; `pdf_unreadable` and `no_text` fail permanently with a clear message. A test asserts the parser output equals the stored fixture text byte for byte, and that the bundled pdf.js has no code-evaluation path.
+- **Model port** in `packages/core` with the prompt (document as delimited data; status, raw and quote per field; never normalise), per-type output schema and failure taxonomy. Anthropic adapter (`messages.create` + `output_config.format`, `stop_reason` checked before parsing) and a deterministic fake (golden answers, scripted steps, latency, fail-once marker) selected only by `LLM_PROVIDER=fake`. No key: runs fail with `llm_not_configured`, visible and retryable.
+- **Attempt log** per attempt: prompt, raw response, model, stop reason, tokens, latency, outcome, error. Document text is logged only at debug level.
+- **API**: `POST /documents/:id/retry` (202, or 409 `RUN_NOT_RETRYABLE`; a double click creates one run); runs expose attempts, failure, last error, `retryAt`, `retryable` and the attempt log.
+- **Golden file** (`apps/worker/src/eval/golden.json`), proven against the parsed text by a test.
+- **Model comparison** and **ADR 0016**: default `claude-sonnet-5-5`, effort `low`.
+- **Chaos**: `scripts/chaos/run.ts` and the `docker-compose.fake-llm.yml` overlay; CI runs it, and the stack smoke test checks the seeded documents end extracted.
+
 ## Next
 
-| Step | Scope                                                                                                                                                                                                                                 |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2    | Worker: BullMQ consumer, claim/heartbeat/fenced commit, reconciler, unpdf parsing, Anthropic structured output, attempt log; failure-mode integration tests; model comparison (Haiku 5.5, Sonnet 5.5, Opus 5.5) and default-model ADR |
-| 3    | Re-extraction: carry-over, supersede, reviews, progress endpoint                                                                                                                                                                      |
-| 4    | Review UI: list, detail with evidence highlighting, approve/correct, gaps, previous values, polling                                                                                                                                   |
-| 5    | README, Compose smoke script, final pass on docs                                                                                                                                                                                      |
-| 6    | Deployment behind HTTPS with the same Compose file (host chosen by the owner)                                                                                                                                                         |
+| Step | Scope                                                                                               |
+| ---- | --------------------------------------------------------------------------------------------------- |
+| 3    | Re-extraction: carry-over, supersede, reviews, progress endpoint                                    |
+| 4    | Review UI: list, detail with evidence highlighting, approve/correct, gaps, previous values, polling |
+| 5    | README, Compose smoke script, final pass on docs                                                    |
+| 6    | Deployment behind HTTPS with the same Compose file (host chosen by the owner)                       |
 
 ## Decisions from review (2026-11-27)
 
@@ -53,6 +64,15 @@ Bugs found by the new tests and fixed:
 - Repository: private `punyakrit/lomi-labs-take-home`, public at submission.
 - A live deployment is in scope as the last step.
 
+## Deviations in Step 2
+
+- **Default model**: Claude Sonnet 5.5, not the cheapest. Haiku 5.5 turned 3 of 63 fields into gaps (non-verbatim quotes, all caught by validation); Sonnet 5.5 matched Opus 5.5's 63/63 at half the cost (ADR 0016).
+- **Refusal fallback left out**: the refusals-and-fallback page does not say it works with structured output, and Haiku 5.5 has none (ADR 0011).
+- **`messages.create` instead of `messages.parse`**: `parse` throws on refusal or truncation before the response can be logged.
+- **Backoff stored in Postgres** (`retry_at`, a new migration) rather than BullMQ attempts, so the timing and the budget both survive a Redis flush. A shutdown release does not spend an attempt.
+- **No `isEvalSupported`**: the option no longer exists in the bundled pdf.js and the bundle has no eval path; a test asserts it instead.
+- **Additions**: a Redis-down-at-upload chaos scenario, and the chaos run as a CI job.
+
 ## Deviations from the Step 1 instructions
 
 - **Partial unique indexes are declared in `schema.prisma`, not hand-written.** Prisma 7.10 supports them (preview `partialIndexes`), and an index that exists only in hand-written SQL is one that `prisma migrate diff` reports as to be dropped. Predicates are written in Postgres's canonical form; a test fails on any drift. CHECK constraints and triggers, which Prisma cannot express, are hand-written (ADR 0015).
@@ -61,6 +81,31 @@ Bugs found by the new tests and fixed:
 ## Open questions
 
 None at the moment.
+
+## Step 2 verification
+
+Run on 2026-11-27 against commit `4120c0b`.
+
+| Check                                                                                | Result                                                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fresh clone: `pnpm install --frozen-lockfile`                                        | exit 0                                                                                                                                                                                                           |
+| Fresh clone: `pnpm check`                                                            | exit 0; 27/27 tasks, 0 cached, 6.8 s. Unit tests: core 107, api 24, worker 22, contracts 7, db 7, tsconfig 3, eslint-config 3, web 1 (174)                                                                       |
+| Fresh clone: `pnpm test:integration`                                                 | exit 0; db 44, worker 22, api 12 (78). The worker suite ran 3 more times with no flake (22/22 each, about 1.35 s)                                                                                                |
+| `node scripts/chaos/run.ts`                                                          | 5/5 scenarios passed; see the table below                                                                                                                                                                        |
+| `docker compose down --volumes`, then `docker compose up --build --wait`, real model | exit 0; all services healthy; worker `/readyz`: `{"provider":"anthropic","model":"claude-sonnet-5-5","configured":true}`                                                                                         |
+| Seeded documents, real model                                                         | all 3 `extracted`; 16/16 fields match the golden file; `median_household_income` is a gap (`not_found`, "The document does not state a median household income for the market area."); 2.8 to 3.1 s per document |
+| Model comparison                                                                     | see ADR 0016; total spend $0.2158                                                                                                                                                                                |
+| GitHub Actions                                                                       | run `46010842154` on `4120c0b`: all four jobs passed (format/lint/typecheck/test/build; integration tests; image build and stack smoke test with the seed check; chaos scenarios)                                |
+
+Chaos run (fake LLM, 4 s latency):
+
+| Scenario                                      | Final status                              | Attempts                                                  | Result |
+| --------------------------------------------- | ----------------------------------------- | --------------------------------------------------------- | ------ |
+| compose restart                               | extracted, 5 values                       | released > succeeded                                      | pass   |
+| worker SIGKILL mid-run                        | extracted, 5 values                       | lease_lost > succeeded                                    | pass   |
+| Redis FLUSHALL while extracting, then restart | extracted, 5 values                       | released > succeeded                                      | pass   |
+| Redis stopped during the upload               | extracted, 5 values                       | succeeded                                                 | pass   |
+| double retry of a failed run                  | extracted, 5 values (gaps: not a fixture) | first run failed `llm_auth`; retries answered 202 and 409 | pass   |
 
 ## Step 1 verification
 
