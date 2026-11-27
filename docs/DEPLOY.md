@@ -25,10 +25,11 @@ Edit `.env` and set at least:
 | `ANTHROPIC_API_KEY`    | The key. Without it, extraction fails visibly with `llm_not_configured`.          |
 | `LLM_DAILY_CALL_LIMIT` | Optional; the overlay defaults to 300 model calls per UTC day.                    |
 
-Then start everything:
+Then start everything. `COMPOSE_FILE` makes every later `docker compose` command use both files, in any shell:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up --detach --build --wait
+export COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+docker compose up --detach --build --wait
 ```
 
 Migrations run and the three fixtures are seeded on first start, as in development. Open `https://<SITE_ADDRESS>/`.
@@ -38,7 +39,7 @@ Check it:
 ```bash
 curl -fsS https://<SITE_ADDRESS>/healthz          # web
 curl -fsS https://<SITE_ADDRESS>/api/readyz       # API through the web proxy: Postgres and Redis
-docker compose -f docker-compose.yml -f docker-compose.prod.yml exec worker \
+docker compose exec worker \
   node -e "fetch('http://127.0.0.1:3002/readyz').then((r) => r.text()).then(console.log)"
 ```
 
@@ -79,11 +80,11 @@ Notes:
 ## Operations
 
 ```bash
-C="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
-$C ps                         # health of every service
-$C logs --follow worker       # structured JSON logs (prompts and document text only at debug level)
-git pull && $C up --detach --build --wait     # upgrade; migrations run before the API starts
-$C exec -T postgres pg_dump -U lomi lomi > backup.sql   # back up the system of record
+export COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+docker compose ps                          # health of every service
+docker compose logs --follow worker        # JSON logs (document text only at debug level)
+git pull && docker compose up --detach --build --wait     # upgrade; migrations run first
+docker compose exec -T postgres pg_dump -U lomi lomi > backup.sql   # back up the system of record
 ```
 
 Redis needs no backup: it holds only jobs, which the worker's reconciler rebuilds from Postgres.
@@ -93,13 +94,13 @@ Redis needs no backup: it holds only jobs, which the worker's reconciler rebuild
 This empties documents, versions, runs, values and reviews, then seeds version 1 of the fixtures again. It keeps the TLS certificates and today's LLM call count, so a reset does not reopen the daily budget. The three seeded documents are extracted again, which costs three model calls.
 
 ```bash
-C="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
-$C stop worker api web
-$C exec -T postgres psql -U lomi -d lomi -v ON_ERROR_STOP=1 -c \
+export COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+docker compose stop worker api web
+docker compose exec -T postgres psql -U lomi -d lomi -v ON_ERROR_STOP=1 -c \
   "TRUNCATE review, extracted_value, extraction_attempt, extraction_run, version_file, document_version, document"
-$C exec -T redis redis-cli FLUSHALL
-$C run --rm migrate           # migrations (none pending) and the seed
-$C start api worker web
+docker compose exec -T redis redis-cli FLUSHALL
+docker compose run --rm migrate    # migrations (none pending) and the seed
+docker compose start api worker web
 ```
 
-`TRUNCATE` is allowed even though values and reviews are append-only: the triggers that forbid `UPDATE` and `DELETE` are row triggers, which `TRUNCATE` does not fire. To wipe everything, the daily counter and the certificates included, run `$C down --volumes` instead; the certificates are then issued again on the next start.
+`TRUNCATE` is allowed even though values and reviews are append-only: the triggers that forbid `UPDATE` and `DELETE` are row triggers, which `TRUNCATE` does not fire. To wipe everything, the daily counter and the certificates included, run `docker compose down --volumes` instead; the certificates are then issued again on the next start.
