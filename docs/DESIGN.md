@@ -420,3 +420,52 @@ Changes made while implementing Step 3:
 21. Corrections are sent in canonical form, not as written in a document; the API validates them by field type and stores the canonical value.
 22. The OpenAPI document is generated from the zod contracts, and the API refuses to register a route the document does not describe ([ADR 0018](adr/0018-openapi-generated-from-the-contracts.md)).
 23. Progress counts the stored values, so a version that is still queued or extracting reports zeros with its status rather than counting fields it has not produced.
+
+## 13. Review UI
+
+The bar from the brief: a reviewer understands what needs their attention within five seconds of opening a page. Each screen therefore leads with one sentence that says it, and everything below is ordered by it ([ADR 0019](adr/0019-review-ui.md)).
+
+**Documents list.** Ordered failed, needs review, in progress, done (newest first within each), under a one-line summary such as "1 failed, 2 need review." Each row shows title, type, status, current version and review progress (a bar for a glance, words for the meaning: "2 of 5 need review"). A failed row shows the failure message and Retry. Upload a document, or a new version of an existing one, from a dialog. Below 640 px the table becomes a stacked list.
+
+**Document page.** The summary sentence comes first, set large: "2 need review: 1 changed, 1 gap" (a colon when the breakdown covers every pending value, "including" otherwise), followed by what is already decided ("3 carried over from the previous version."). Values follow in attention order: changed, needs review, gaps, then approved, corrected and carried over, keeping catalogue order within each group. Each value shows:
+
+- its state, by name and colour, and its effective value;
+- its quote, as a button that highlights and scrolls to the passage in the version's parsed text, at the stored offsets (overlapping quotes are split into segments; underlines take the most urgent state among them);
+- when changed, the previous version's value and review beside the new value;
+- for a gap, the reason, the model's note and the rejected quote;
+- for a correction, the original extraction under the effective value.
+
+Carried-over values are smaller and muted. A version switcher links every version; earlier ones are read-only.
+
+**Corrections.** One input per field type: a date picker, an amount with a currency, a decimal field, or text. Input is validated as the reviewer types with the API's own rule (`validateCorrection`, re-exported by the contracts), and the canonical form is shown before saving ("Will be saved as 6126.45 USD").
+
+**Concurrency in the UI** (with [ADR 0017](adr/0017-review-optimistic-concurrency-and-replay.md)):
+
+- Every review sends the sequence of the review the row shows.
+- `409 REVIEW_CONFLICT`: the row takes the server's current value, says what it is now and that the reviewer's decision was not saved, and keeps their correction draft open.
+- `409 VERSION_NOT_CURRENT`: the same, and the page shows that a newer version exists.
+- `/documents/:id` pins the version that was current when it opened. When a newer version appears, a banner offers to switch instead of swapping content under the reviewer; the old values become read-only. Drafts are kept per field at page level, so they survive the switch.
+- A double submit is a replay (`200`); the row says the review was already saved.
+
+**Live status.** Queries poll every 2 s only while the list has a queued or extracting document, or the viewed version is queued or extracting, and stop when everything is settled ([ADR 0012](adr/0012-ui-polls-while-work-is-active.md)). Status changes are announced in one polite live region. Status badges have a fixed width and the summary area a fixed minimum height, so a change of status does not move the page.
+
+**Data path.** Browser to `/api/*`, a Route Handler that forwards to `API_URL` read at runtime ([ADR 0014](adr/0014-web-talks-to-api-through-same-origin-proxy.md)). Bodies are streamed both ways, only `content-type`, `accept` and `x-request-id` are forwarded, each path segment is encoded, and an unreachable API is a `502 API_UNAVAILABLE` problem. Every response is parsed with the contract schema; a mismatch is shown as an error and not retried (only network errors and 5xx are).
+
+**Visual language.** Neutral cool greys; Tailwind's default palette is removed, so every colour in the theme is either neutral or names a state:
+
+| State                | Text      | Tint      | Stripe    |
+| -------------------- | --------- | --------- | --------- |
+| Needs review         | `#1E4DB0` | `#EAF0FC` | `#2F64D6` |
+| Changed              | `#8A4500` | `#FCEFD9` | `#BD760A` |
+| Gap                  | `#6A2BB0` | `#F2EBFC` | `#8A52D4` |
+| Approved             | `#196638` | `#E5F3E9` | `#2E8A4E` |
+| Corrected            | `#0A6470` | `#E1F2F4` | `#14808C` |
+| Carried over         | `#4A5E52` | `#ECF1ED` | `#9AB0A2` |
+| Failed               | `#A4241A` | `#FBE9E7` | `#C8372C` |
+| Queued or extracting | `#545E6C` | `#ECEFF3` |           |
+
+Every text colour reaches at least 5.7:1 on its tint and 6.5:1 on white (WCAG AA asks for 4.5:1). The state is always named in words as well; stripes are a supplementary cue. IBM Plex Sans sets the interface. IBM Plex Mono is used only for the parsed text and the quotes from it, because that is the text as the machine read it.
+
+**Accessibility.** One `h1` per page, the summary as an `h2` and each value as an `h3`; values form an ordered list, each item labelled by its heading. Every input has a label. Every action is a button reachable by keyboard, with a visible focus ring. The upload dialog is Radix Dialog (focus trap, Escape). The end-to-end test runs axe with WCAG 2.1 A and AA rules on every screen it visits.
+
+**Tests.** Unit tests cover attention order and the summary sentence, formatting, correction input, highlight segmentation, the API client and the proxy. Component tests (Testing Library, jsdom) cover value states, the correction form per field type, conflict and version-change handling with the draft kept, attention order on the page, the pinned version, and the list's order, failure, empty and error states. A Playwright test runs against the Compose stack with the fake LLM, locally with `pnpm e2e` and in CI.

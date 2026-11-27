@@ -22,6 +22,7 @@ One record per significant decision: context, decision, consequences. Records ar
 | [0016](0016-default-model-claude-sonnet-5-5.md)                      | Default model: Claude Sonnet 5.5 at effort low                                               | Accepted |
 | [0017](0017-review-optimistic-concurrency-and-replay.md)             | Reviews: optimistic concurrency on the review sequence, replay by content                    | Accepted |
 | [0018](0018-openapi-generated-from-the-contracts.md)                 | OpenAPI 3.1 generated from the contracts, served with a local docs page                      | Accepted |
+| [0019](0019-review-ui.md)                                            | Review UI: client data through the proxy, state-only colour, pinned versions                 | Accepted |
 
 Template:
 

@@ -39,6 +39,8 @@ pnpm --filter @lomi/db migrate:dev     # create a migration after a schema chang
 pnpm --filter @lomi/db seed            # seed version 1 of each fixture (idempotent; Postgres only)
 docker compose up --build    # postgres, redis, migrate + seed, api :3001 (docs at /docs), worker, web :3000
 pnpm chaos                   # chaos scenarios on a separate stack with the fake LLM (Docker)
+pnpm e2e                     # Playwright UI test on a separate stack with the fake LLM (Docker);
+                             # add --screenshots to rewrite docs/screenshots/
 pnpm --filter @lomi/worker eval:models   # opt-in model comparison; real API, costs money
 ```
 
@@ -82,6 +84,7 @@ Run a single package: `pnpm --filter @lomi/core test`. Configuration comes from 
 - Each package's integration tests get their own database, `<TEST_DATABASE_URL>_<package>`, dropped and re-migrated at the start of every run (only names containing `_test_`), and their own BullMQ key prefix. Tests truncate between cases.
 - Failure-mode tests call the worker's processor directly to make duplicates and crashes deterministic. No sleeps to wait for timing.
 - A test that needs the network or an API key is opt-in and excluded from CI.
+- Web: logic and component tests (Testing Library, jsdom via a `@vitest-environment jsdom` comment) sit next to the code; Playwright tests live in `apps/web/e2e/`, run against the Compose stack with the fake LLM, and include an axe WCAG 2.1 AA check on every screen.
 
 ## Working process
 

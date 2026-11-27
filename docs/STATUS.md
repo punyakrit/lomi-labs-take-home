@@ -3,7 +3,7 @@
 Living record of what is done, what is next and what is open. Updated at the end of every step.
 Deadline (BRIEF.md): **Sat 28 Nov 2026, 23:59 UTC**.
 
-Last updated: 2026-11-27, end of Step 3.
+Last updated: 2026-11-27, end of Step 4.
 
 ## Done
 
@@ -57,13 +57,24 @@ Bugs found by the new tests and fixed:
 
 Bug found by a database constraint and fixed: carried-over approvals stored `corrected_value` as JSON `null` instead of SQL `NULL`; `review_correction_has_value_check` rejected the commit in the first test run.
 
+### Step 4: the review UI
+
+- **Documents list** ordered by attention (failed, needs review, in progress, done) under a one-line summary; status, current version, review progress, failure reason with Retry, upload of a document or a new version. Phones get a stacked list.
+- **Document page** led by one sentence ("2 need review: 2 changed"), values in attention order (changed, pending, gaps, then approved, corrected, carried over), each beside its quote. A quote highlights and scrolls to its passage in the parsed text at the stored offsets, and passages are underlined in their value's state colour. Changed values show the previous value and review side by side; gaps show reason, note and rejected quote; corrections show the extraction under the effective value; carried-over values are marked and quieter. Earlier versions are read-only history.
+- **Review actions**: Approve and Correct, with an input per field type validated by the API's own rule and the canonical form shown before saving. `REVIEW_CONFLICT` and `VERSION_NOT_CURRENT` refresh the row or page, explain what changed and keep the reviewer's draft. The page pins the version it opened and announces a newer one.
+- **Live status**: polling every 2 s only while something is queued or extracting; status changes in an `aria-live` region; fixed-size status areas, so nothing shifts.
+- **Proxy** (`/api/*`, ADR 0014): runtime `API_URL`, streamed bodies, header allowlist, encoded path segments, `502 API_UNAVAILABLE`.
+- **Design** (DESIGN section 13, ADR 0019): neutral greys, colour only for states (every text pair at least 5.7:1), IBM Plex Sans and Mono, Tailwind CSS 4.3.5, TanStack Query 5.108.4, Radix Dialog 1.3.1.
+- **Tests**: 48 web unit and component tests (attention order, formatting, correction input, highlighting, client, proxy, value states, correction form per type, conflict and version handling, page order, pinned version, list states); a Playwright test against the Compose stack with the fake LLM, with axe WCAG 2.1 AA checks, in CI; screenshots in `docs/screenshots/`.
+
+Found and fixed while verifying: the carried-over sentence lowercased corrected values; a visually hidden table header widened the page on phones; the "Change decision" button's accessible name did not contain its visible text (axe, WCAG 2.5.3); a gap whose model note only repeated the reason showed it twice.
+
 ## Next
 
-| Step | Scope                                                                                               |
-| ---- | --------------------------------------------------------------------------------------------------- |
-| 4    | Review UI: list, detail with evidence highlighting, approve/correct, gaps, previous values, polling |
-| 5    | README, Compose smoke script, final pass on docs                                                    |
-| 6    | Deployment behind HTTPS with the same Compose file (host chosen by the owner)                       |
+| Step | Scope                                                                         |
+| ---- | ----------------------------------------------------------------------------- |
+| 5    | README, Compose smoke script, final pass on docs                              |
+| 6    | Deployment behind HTTPS with the same Compose file (host chosen by the owner) |
 
 ## Decisions from review (2026-11-27)
 
@@ -72,6 +83,16 @@ Bug found by a database constraint and fixed: carried-over approvals stored `cor
 - The owner adds `ANTHROPIC_API_KEY` to `.env` before Step 2; it is never read or printed here.
 - Repository: private `punyakrit/lomi-labs-take-home`, public at submission.
 - A live deployment is in scope as the last step.
+
+## Deviations in Step 4
+
+- **Contract additions**: list items carry the current run's `failure`, so the list can show why a document failed beside its Retry; `API_UNAVAILABLE` for the proxy's 502; the contracts re-export core's pure `validateCorrection`, so the browser validates corrections with the API's rule while importing only `@lomi/contracts` (ADR 0019).
+- **The page pins its version.** A newer version is announced with a button to switch, instead of replacing the values under the reviewer; drafts are kept per field and survive the switch.
+- **Corrections accept what people type** ("$6,126.45", "4.2 %", "1,024") and show the canonical form before saving; the API still receives canonical values only.
+- **Gap actions are named for what they do**: "Confirm not stated" (approve) and "Enter value" (correct).
+- **Additions**: axe WCAG 2.1 AA checks in the end-to-end test, a phone layout for the list, keyboard focus checked on screen, and `pnpm e2e` (own Compose project and ports) for local runs. Screenshots are rewritten only with `--screenshots`, so ordinary runs leave the committed images alone.
+- **Next.js 16 `next dev` writes an `AGENTS.md` into the app**; disabled with `agentRules: false`, since the repository already has one.
+- **Known limit**: at 1024 px the invoice's long dashed separator lines wrap inside the text panel (browsers may break after a hyphen); from 1280 px they fit.
 
 ## Deviations in Step 3
 
@@ -99,6 +120,21 @@ Bug found by a database constraint and fixed: carried-over approvals stored `cor
 ## Open questions
 
 None at the moment.
+
+## Step 4 verification
+
+Run on 2026-11-27.
+
+| Check                                                      | Result                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm check`                                               | exit 0; 27/27 tasks, 0 cached. Unit tests: core 138, web 48, api 36, worker 22, contracts 22, db 8, tsconfig 3, eslint-config 3 (280)                                                                                                                                                                                                                                                                                                                                      |
+| `pnpm test:integration`                                    | exit 0; db 63, worker 25, api 19 (107)                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `pnpm e2e --screenshots` (fresh stack, fake LLM)           | 3/3 Playwright tests passed, axe found no WCAG 2.1 A/AA violations on the list, the invoice before and after version 2, version 1 and the market report                                                                                                                                                                                                                                                                                                                    |
+| Real model through the UI (Claude Sonnet 5.5, local stack) | uploaded `invoice-001.pdf` as a new document; extracted in about 4 s ("5 need review"); approved invoice number, issue date and due date, corrected vendor name ("1 needs review"); uploaded `invoice-001.v2.pdf` through the dialog; extracted in about 4 s: "2 need review: 2 changed", due date (previous 2025-10-14, approved) and total amount (previous 5,230.29 USD, not reviewed) pending, the other three carried over with the correction intact; no page errors |
+| Screens checked by eye                                     | list, detail after v2, gap, correction form open with a passage selected, 1024 px, 390 px phone list and detail, keyboard focus                                                                                                                                                                                                                                                                                                                                            |
+| GitHub Actions                                             | CI_RESULT                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+
+Screenshots: `docs/screenshots/documents.png`, `docs/screenshots/detail-after-v2.png`, `docs/screenshots/gap.png`.
 
 ## Step 3 verification
 
