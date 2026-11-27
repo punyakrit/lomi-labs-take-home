@@ -19,6 +19,9 @@ One record per significant decision: context, decision, consequences. Records ar
 | [0013](0013-pdf-text-extraction-with-unpdf.md)                       | PDF text extraction with unpdf                                                               | Accepted |
 | [0014](0014-web-talks-to-api-through-same-origin-proxy.md)           | Web talks to the API through a same-origin proxy                                             | Accepted |
 | [0015](0015-database-enforced-invariants.md)                         | Database-enforced invariants: partial indexes in the schema, constraints and triggers in SQL | Accepted |
+| [0016](0016-default-model-claude-sonnet-5-5.md)                      | Default model: Claude Sonnet 5.5 at effort low                                               | Accepted |
+| [0017](0017-review-optimistic-concurrency-and-replay.md)             | Reviews: optimistic concurrency on the review sequence, replay by content                    | Accepted |
+| [0018](0018-openapi-generated-from-the-contracts.md)                 | OpenAPI 3.1 generated from the contracts, served with a local docs page                      | Accepted |
 
 Template:
 

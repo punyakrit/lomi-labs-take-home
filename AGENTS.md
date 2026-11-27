@@ -37,7 +37,7 @@ pnpm check                   # format:check + lint + typecheck + test + build: r
 pnpm --filter @lomi/db generate        # regenerate the Prisma client (turbo runs it before build)
 pnpm --filter @lomi/db migrate:dev     # create a migration after a schema change (needs DATABASE_URL)
 pnpm --filter @lomi/db seed            # seed version 1 of each fixture (idempotent; Postgres only)
-docker compose up --build    # postgres, redis, migrate + seed, api :3001, worker, web :3000
+docker compose up --build    # postgres, redis, migrate + seed, api :3001 (docs at /docs), worker, web :3000
 pnpm chaos                   # chaos scenarios on a separate stack with the fake LLM (Docker)
 pnpm --filter @lomi/worker eval:models   # opt-in model comparison; real API, costs money
 ```
@@ -60,6 +60,8 @@ Run a single package: `pnpm --filter @lomi/core test`. Configuration comes from 
 12. Every schema change ships as a Prisma migration. Never edit an applied migration. The migrations-vs-schema drift test must stay green.
 13. Read models run in one `REPEATABLE READ` transaction, so a response never mixes two states.
 14. Enqueueing after commit is best effort and never fails or slows a request; the reconciler guarantees delivery.
+15. A review states the review it was based on (`expectedSequence`); a stale one is rejected, never applied over a newer decision. Reviews are accepted only for the current version (ADR 0017).
+16. Every HTTP route is described in the OpenAPI document generated from `packages/contracts`; the API refuses to start with an undocumented route (ADR 0018).
 
 ## Coding conventions
 

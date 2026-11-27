@@ -1,6 +1,6 @@
 # 0007. Reviews are append-only records beside values
 
-Date: 2026-11-27 · Status: Accepted
+Date: 2026-11-27 · Status: Accepted (concurrency added by [0017](0017-review-optimistic-concurrency-and-replay.md))
 
 ## Context
 

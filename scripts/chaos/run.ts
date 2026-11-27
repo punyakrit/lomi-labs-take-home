@@ -8,6 +8,8 @@
  * development stack. Each scenario uploads a document, disrupts the system while the run is in
  * flight, and asserts through the API that the document ends `extracted`, or `failed` and
  * retryable. A document still queued or extracting after the deadline is reported as stuck.
+ * The version scenarios upload revisions while a run is extracting and check that exactly one
+ * version ends extracted, older active runs are superseded, and carry-over used the right baseline.
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -59,16 +61,51 @@ interface Run {
   attempts: { made: number };
   attemptLog: { outcome: string | null }[];
 }
+interface ValueView {
+  id: string;
+  field: string;
+  status: string;
+  comparison: string;
+  review: { state: string; current: { sequence: number } | null };
+  previous: { versionNumber: number } | null;
+}
 interface Detail {
   id: string;
   status: string;
-  currentVersion: { run: Run | null; values: { status: string }[] };
+  currentVersion: { number: number; run: Run | null; values: ValueView[] };
+  versions: { number: number; run: Run | null }[];
 }
 
 async function getJson<T>(path: string): Promise<T> {
   const response = await fetch(`${api}${path}`);
   if (!response.ok) throw new Error(`GET ${path}: ${String(response.status)}`);
   return (await response.json()) as T;
+}
+
+async function uploadVersion(
+  id: string,
+  bytes: Uint8Array<ArrayBuffer>,
+  name: string,
+): Promise<Detail> {
+  const form = new FormData();
+  form.append('file', new Blob([bytes], { type: 'application/pdf' }), `${name}.pdf`);
+  const response = await fetch(`${api}/documents/${id}/versions`, { method: 'POST', body: form });
+  if (response.status !== 201)
+    throw new Error(`new version ${name}: ${String(response.status)} ${await response.text()}`);
+  return (await response.json()) as Detail;
+}
+
+async function approve(value: ValueView): Promise<void> {
+  const response = await fetch(`${api}/values/${value.id}/review`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      action: 'approve',
+      expectedSequence: value.review.current?.sequence ?? null,
+    }),
+  });
+  if (response.status !== 201)
+    throw new Error(`approve ${value.field}: ${String(response.status)}`);
 }
 
 async function upload(bytes: Uint8Array<ArrayBuffer>, name: string): Promise<Detail> {
@@ -139,6 +176,33 @@ function judge(scenario: string, detail: Detail, note: string): Outcome {
 }
 
 const invoice = new Uint8Array(readFileSync(new URL('fixtures/documents/invoice-001.pdf', repo)));
+const invoiceV2 = new Uint8Array(
+  readFileSync(new URL('fixtures/documents/invoice-001.v2.pdf', repo)),
+);
+
+/**
+ * Final state after revisions: the current version is the newest, its run extracted with five
+ * values; every older version's run is extracted (if it finished first) or superseded; exactly
+ * one active-or-extracted run per version, and nothing still queued or extracting.
+ */
+function versionsSettledCorrectly(detail: Detail, expectedCurrent: number): string | null {
+  if (detail.currentVersion.number !== expectedCurrent) {
+    return `current version is ${String(detail.currentVersion.number)}, expected ${String(expectedCurrent)}`;
+  }
+  if (detail.status !== 'extracted' || detail.currentVersion.values.length !== 5) {
+    return `current version is ${detail.status} with ${String(detail.currentVersion.values.length)} values`;
+  }
+  const stuck = detail.versions.filter(
+    (version) => version.run?.status === 'queued' || version.run?.status === 'extracting',
+  );
+  if (stuck.length > 0) return `versions still active: ${stuck.map((v) => v.number).join(', ')}`;
+  return null;
+}
+
+const runStatuses = (detail: Detail) =>
+  detail.versions
+    .map((version) => `v${String(version.number)} ${version.run?.status ?? 'none'}`)
+    .join(', ');
 
 async function scenario(name: string, act: (id: string) => Promise<string>): Promise<Outcome> {
   log(`scenario: ${name}`);
@@ -221,6 +285,75 @@ async function main(): Promise<void> {
     ...retryOutcome,
     pass: retryOutcome.pass && codes.join(',') === '202,409' && afterRetry.status === 'extracted',
   });
+
+  log('scenario: new version while extracting');
+  {
+    const document = await upload(invoice, 'new-version-while-extracting');
+    await waitFor(document.id, (detail) => detail.status === 'extracting', 30_000);
+    await uploadVersion(document.id, invoiceV2, 'invoice-001.v2');
+    const final = await waitFor(
+      document.id,
+      (detail) => detail.currentVersion.number === 2 && settled(detail),
+      SETTLE_TIMEOUT_MS,
+    );
+    const problem =
+      versionsSettledCorrectly(final, 2) ??
+      (final.versions.find((version) => version.number === 1)?.run?.status === 'superseded'
+        ? null
+        : 'v1 was not superseded') ??
+      (final.currentVersion.values.every((value) => value.comparison === 'new')
+        ? null
+        : 'v2 compared against a baseline although v1 never finished');
+    outcomes.push({
+      ...judge('new version while extracting', final, ''),
+      run: runStatuses(final),
+      pass: problem === null,
+      note: problem ?? 'v1 superseded mid-run; v2 extracted with no baseline',
+    });
+  }
+
+  log('scenario: two revisions while extracting, worker killed');
+  {
+    const document = await upload(invoice, 'revisions-and-kill');
+    const extracted = await waitFor(document.id, settled, SETTLE_TIMEOUT_MS);
+    for (const value of extracted.currentVersion.values.slice(0, 3)) await approve(value);
+    await uploadVersion(document.id, invoiceV2, 'invoice-001.v2');
+    await waitFor(document.id, (detail) => detail.status === 'extracting', 30_000);
+    await uploadVersion(document.id, invoiceV2, 'invoice-001.v3');
+    compose('kill', '--signal', 'SIGKILL', 'worker');
+    compose('up', '--detach', '--wait', 'worker');
+    const final = await waitFor(
+      document.id,
+      (detail) => detail.currentVersion.number === 3 && settled(detail),
+      SETTLE_TIMEOUT_MS,
+    );
+    const values = final.currentVersion.values;
+    const states = values.map((value) => `${value.field}:${value.review.state}`);
+    const expected = [
+      'invoice_number:carried_over',
+      'issue_date:carried_over',
+      'due_date:pending',
+      'vendor_name:pending',
+      'total_amount:pending',
+    ];
+    const problem =
+      versionsSettledCorrectly(final, 3) ??
+      (final.versions.find((version) => version.number === 2)?.run?.status === 'superseded'
+        ? null
+        : 'v2 was not superseded') ??
+      (values.every((value) => value.previous?.versionNumber === 1)
+        ? null
+        : 'v3 did not use v1 as its baseline') ??
+      (states.join(',') === expected.join(',') ? null : `review states ${states.join(', ')}`);
+    outcomes.push({
+      ...judge('two revisions while extracting, worker killed', final, ''),
+      run: runStatuses(final),
+      pass: problem === null,
+      note:
+        problem ??
+        'v2 superseded mid-run and its worker SIGKILLed; v3 carried 2 of 3 approvals from v1 (due_date changed)',
+    });
+  }
 
   process.stdout.write(
     '\n| Scenario | Final status | Current run | Values | Attempts | Result |\n|---|---|---|---|---|---|\n',
