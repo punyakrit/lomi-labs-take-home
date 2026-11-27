@@ -1,0 +1,15 @@
+# Build context for docker/*.Dockerfile. Keep secrets and local build output out of images.
+.env
+.env.*
+!.env.example
+.git
+.github
+**/node_modules
+**/dist
+**/.next
+**/.turbo
+**/coverage
+**/*.tsbuildinfo
+**/next-env.d.ts
+packages/db/src/generated
+docs
