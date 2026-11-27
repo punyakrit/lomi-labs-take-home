@@ -1,0 +1,10 @@
+pnpm-lock.yaml
+fixtures/
+**/dist/
+**/.next/
+**/coverage/
+**/generated/
+**/migrations/
+.turbo/
+BRIEF.md
+jd.md

@@ -1,10 +1,25 @@
+# dependencies
 node_modules/
+
+# build output
+dist/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# generated code
+packages/db/src/generated/
+
+# tooling caches
+.turbo/
+
+# environment (never commit secrets)
 .env
 .env.*
 !.env.example
-.turbo/
-dist/
-.next/
-coverage/
+
+# OS / logs
 .DS_Store
 *.log

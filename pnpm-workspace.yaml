@@ -1,0 +1,21 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Exact versions only (ADR 0002).
+savePrefix: ''
+
+# Dependencies allowed to run install scripts; everything else is blocked.
+# @prisma/engines downloads the schema engine used by `prisma migrate deploy`;
+# prisma's preinstall checks the Node.js version.
+onlyBuiltDependencies:
+  - '@prisma/engines'
+  - prisma
+
+# eslint-config-next 16.4+ supports ESLint 10 (Next.js docs), but these plugins it pulls in
+# have not widened their peer range yet. Declared here so the exception is explicit (ADR 0002).
+peerDependencyRules:
+  allowedVersions:
+    eslint-plugin-react>eslint: '10'
+    eslint-plugin-import>eslint: '10'
+    eslint-plugin-jsx-a11y>eslint: '10'
