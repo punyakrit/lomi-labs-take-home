@@ -12,6 +12,11 @@ onlyBuiltDependencies:
   - '@prisma/engines'
   - prisma
 
+# Install scripts deliberately not run. msgpackr-extract is an optional native speed-up for
+# msgpackr (a BullMQ dependency), which falls back to its pure JavaScript implementation.
+ignoredBuiltDependencies:
+  - msgpackr-extract
+
 # eslint-config-next 16.4+ supports ESLint 10 (Next.js docs), but these plugins it pulls in
 # have not widened their peer range yet. Declared here so the exception is explicit (ADR 0002).
 peerDependencyRules:
