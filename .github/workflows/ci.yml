@@ -33,6 +33,40 @@ jobs:
       - run: pnpm format:check
       - run: pnpm turbo run lint typecheck test build
 
+  integration:
+    name: Integration tests (Postgres, Redis)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: lomi
+          POSTGRES_PASSWORD: lomi
+          POSTGRES_DB: lomi
+        ports: ['55432:5432']
+        options: >-
+          --health-cmd "pg_isready -U lomi -d lomi"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:8.12.0
+        ports: ['56379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgresql://lomi:lomi@localhost:55432/lomi_test
+      TEST_REDIS_URL: redis://localhost:56379
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:integration
+
   stack:
     name: Docker images and stack smoke test
     runs-on: ubuntu-24.04
@@ -49,6 +83,11 @@ jobs:
           curl --fail --silent --show-error http://localhost:3001/readyz
           curl --fail --silent --show-error http://localhost:3000/healthz
           test "$(docker compose ps --all --format '{{.Service}} {{.ExitCode}}' | grep '^migrate ')" = "migrate 0"
+      - name: Check the seed (three fixture documents, each with a queued run)
+        run: |
+          curl --fail --silent http://localhost:3001/documents > documents.json
+          test "$(jq '.documents | length' documents.json)" = "3"
+          test "$(jq '[.documents[] | select(.status == "queued")] | length' documents.json)" = "3"
       - name: Show logs on failure
         if: failure()
         run: docker compose logs --no-color

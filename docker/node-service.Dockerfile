@@ -1,7 +1,7 @@
 # Builds one Node.js workspace package into a small production image.
 #   @lomi/api     HTTP API            (default command: node dist/main.js)
 #   @lomi/worker  extraction worker   (default command: node dist/main.js)
-#   @lomi/db      migrations + seed   (command set in docker-compose.yml)
+#   @lomi/db      migrations + seed   (command set in docker-compose.yml; includes fixtures/)
 # Usage: docker build -f docker/node-service.Dockerfile --build-arg PACKAGE=@lomi/api .
 ARG NODE_IMAGE=node:24.22.3-slim
 
@@ -40,6 +40,9 @@ RUN pnpm turbo run build --filter="${PACKAGE}"
 # Self-contained production folder: dist, package.json and production dependencies only.
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm --filter="${PACKAGE}" deploy --prod --legacy --store-dir /pnpm/store /prod/app
+# The seed (in @lomi/db) reads the sample documents; no other image needs them.
+COPY --from=pruner /repo/fixtures /repo/fixtures
+RUN if [ "${PACKAGE}" = "@lomi/db" ]; then cp -r /repo/fixtures /prod/app/fixtures; fi
 
 FROM os AS runner
 ENV NODE_ENV=production

@@ -48,10 +48,16 @@ services:
       dockerfile: docker/node-service.Dockerfile
       args:
         PACKAGE: '@lomi/db'
-    # One-shot: apply migrations (the fixture seed is added here in Step 1), then exit.
-    command: ['node_modules/.bin/prisma', 'migrate', 'deploy']
+    # One-shot: apply migrations, seed version 1 of each fixture (idempotent), then exit.
+    # The seed writes queued runs to Postgres only; the worker's reconciler enqueues them.
+    command:
+      - sh
+      - -c
+      - node_modules/.bin/prisma migrate deploy && node --enable-source-maps dist/seed.js
     environment:
       DATABASE_URL: *database-url
+      FIXTURES_DIR: /app/fixtures
+      LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
       postgres:
         condition: service_healthy
