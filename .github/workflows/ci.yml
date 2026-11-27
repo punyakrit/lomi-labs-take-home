@@ -68,9 +68,11 @@ jobs:
       - run: pnpm test:integration
 
   stack:
-    name: Docker images and stack smoke test
+    name: Docker images and stack smoke test (fake LLM)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose.fake-llm.yml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build images
@@ -83,14 +85,32 @@ jobs:
           curl --fail --silent --show-error http://localhost:3001/readyz
           curl --fail --silent --show-error http://localhost:3000/healthz
           test "$(docker compose ps --all --format '{{.Service}} {{.ExitCode}}' | grep '^migrate ')" = "migrate 0"
-      - name: Check the seed (three fixture documents, each with a queued run)
+          docker compose exec -T worker node -e "fetch('http://127.0.0.1:3002/readyz').then((r) => r.text()).then(console.log)"
+      - name: Check the seeded documents are extracted (5, 5 and 6 values)
         run: |
-          curl --fail --silent http://localhost:3001/documents > documents.json
-          test "$(jq '.documents | length' documents.json)" = "3"
-          test "$(jq '[.documents[] | select(.status == "queued")] | length' documents.json)" = "3"
+          for i in $(seq 1 60); do
+            curl --fail --silent http://localhost:3001/documents > documents.json
+            test "$(jq '[.documents[] | select(.status == "extracted")] | length' documents.json)" = "3" && break
+            sleep 2
+          done
+          jq -r '.documents[] | "\(.title): \(.status), \(.progress.total) values"' documents.json
+          test "$(jq '[.documents[] | select(.status == "extracted")] | length' documents.json)" = "3"
+          test "$(jq '[.documents[].progress.total] | sort | join(",")' documents.json)" = '"5,5,6"'
       - name: Show logs on failure
         if: failure()
         run: docker compose logs --no-color
       - name: Tear down
         if: always()
         run: docker compose down --volumes
+
+  chaos:
+    name: Chaos scenarios (restart, kill, FLUSHALL, Redis down, double retry)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Run the chaos script
+        run: node scripts/chaos/run.ts
