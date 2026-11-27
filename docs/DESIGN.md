@@ -1,6 +1,6 @@
 # Design: PDF extraction with evidence-checked human review
 
-Status: accepted for implementation (Step 0). Source of truth for requirements: [`BRIEF.md`](../BRIEF.md).
+Status: implemented. Source of truth for requirements: [`BRIEF.md`](../BRIEF.md). Section 12 lists where the implementation departs from the initial plan.
 Each significant choice has an ADR in [`docs/adr/`](adr/README.md); this document links to them instead of repeating the reasoning.
 
 ## 1. Context and goals

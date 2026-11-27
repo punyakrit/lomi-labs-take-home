@@ -6,24 +6,9 @@ export {
   type Comparison,
 } from './carry-over.ts';
 export { MAX_CORRECTION_LENGTH, validateCorrection } from './correction.ts';
-export { DOCUMENT_TYPES, isDocumentType, type DocumentType } from './document-types.ts';
+export { DOCUMENT_TYPES, type DocumentType } from './document-types.ts';
+export { FIELD_TYPES, fieldsFor, type FieldDefinition, type FieldType } from './field-catalogue.ts';
 export {
-  collapseWhitespace,
-  containsNormalised,
-  locateQuote,
-  normaliseWhitespace,
-  type NormalisedText,
-  type QuoteLocation,
-} from './evidence.ts';
-export {
-  FIELD_CATALOGUE,
-  FIELD_TYPES,
-  fieldsFor,
-  type FieldDefinition,
-  type FieldType,
-} from './field-catalogue.ts';
-export {
-  canonicalDecimal,
   canonicalEquals,
   normaliseValue,
   type CanonicalValue,
@@ -44,7 +29,6 @@ export {
 export {
   GAP_REASONS,
   validateExtraction,
-  validateField,
   type FoundField,
   type GapField,
   type GapReason,
@@ -68,15 +52,12 @@ export {
   backoffDelayMs,
   ExtractionFailure,
   FAILURE_CODES,
-  isRetryable,
   type BackoffPolicy,
   type FailureCode,
 } from './failures.ts';
 export {
   buildExtractionPrompt,
   extractionOutputSchema,
-  fieldOutputSchema,
-  PROMPT_VERSION,
   type ExtractionOutput,
   type ExtractionPrompt,
 } from './prompt.ts';

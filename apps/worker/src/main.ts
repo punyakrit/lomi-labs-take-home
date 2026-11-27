@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { hostname } from 'node:os';
 
 import { EXTRACTION_QUEUE, extractionJobOptions, type ExtractionJob } from '@lomi/contracts';
-import { createPrismaClient } from '@lomi/db';
+import { createPrismaClient, modelCallsToday } from '@lomi/db';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import { pino } from 'pino';
@@ -73,7 +73,15 @@ const health = createHealthServer({
     const redisStatus = redis.status === 'ready' ? ('ok' as const) : ('error' as const);
     return {
       ready: postgres === 'ok' && redisStatus === 'ok' && !shuttingDown,
-      report: { checks: { postgres, redis: redisStatus }, llm, workerId },
+      report: {
+        checks: { postgres, redis: redisStatus },
+        llm: {
+          ...llm,
+          dailyCallLimit: config.LLM_DAILY_CALL_LIMIT,
+          callsToday: postgres === 'ok' ? await modelCallsToday(db) : null,
+        },
+        workerId,
+      },
     };
   },
 });

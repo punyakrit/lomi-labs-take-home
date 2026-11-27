@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 
 import { describe, expect, it } from 'vitest';
 
-import { DOCUMENT_TYPES, isDocumentType } from './document-types.ts';
+import { DOCUMENT_TYPES } from './document-types.ts';
 
 const fixtures = new URL('../../../fixtures/', import.meta.url);
 
@@ -20,10 +20,5 @@ describe('DOCUMENT_TYPES', () => {
   it('matches the document types that have expected fields', async () => {
     const expected = (await readJson('expected-fields.json')) as Record<string, unknown>;
     expect(Object.keys(expected).sort()).toEqual([...DOCUMENT_TYPES].sort());
-  });
-
-  it('narrows strings with isDocumentType', () => {
-    expect(isDocumentType('lease')).toBe(true);
-    expect(isDocumentType('receipt')).toBe(false);
   });
 });

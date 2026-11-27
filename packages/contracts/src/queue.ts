@@ -13,8 +13,8 @@ export type ExtractionJob = z.infer<typeof extractionJobSchema>;
 
 /**
  * Finished jobs are removed at once: Postgres keeps the history, and a retained job id would make
- * BullMQ ignore the reconciler re-adding a run that still needs work (ADR 0004). Retry timing is
- * added with the worker in Step 2.
+ * BullMQ ignore the reconciler re-adding a run that still needs work (ADR 0004). Retry timing
+ * lives in Postgres (`extraction_run.retry_at`); the worker delays the job to match it.
  */
 export const extractionJobOptions = {
   removeOnComplete: true,

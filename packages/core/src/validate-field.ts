@@ -14,7 +14,7 @@ export const GAP_REASONS = [
 
 export type GapReason = (typeof GAP_REASONS)[number];
 
-/** What the model returns for one field (the structured-output schema is built from this in Step 2). */
+/** What the model returns for one field; the structured-output schema (prompt.ts) matches it. */
 export interface ModelFieldOutput {
   readonly status: 'found' | 'not_found';
   /** The value exactly as written in the document. */
