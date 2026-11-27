@@ -11,6 +11,18 @@ export const POLL_MS = 2_000;
 const ACTIVE = new Set(['queued', 'extracting']);
 export const isActive = (status: string) => ACTIVE.has(status);
 
+/** Poll a document or version only while its run is queued or extracting (ADR 0012). */
+export function pollWhileActive(status: string | undefined): number | false {
+  return status !== undefined && isActive(status) ? POLL_MS : false;
+}
+
+/** Poll the list only while some document in it is queued or extracting. */
+export function pollListWhileActive(
+  documents: readonly { readonly status: string }[] | undefined,
+): number | false {
+  return documents?.some((document) => isActive(document.status)) === true ? POLL_MS : false;
+}
+
 export const keys = {
   documents: ['documents'] as const,
   document: (id: string) => ['document', id] as const,
@@ -22,10 +34,7 @@ export function useDocuments() {
   return useQuery({
     queryKey: keys.documents,
     queryFn: () => api.listDocuments(),
-    refetchInterval: (query) =>
-      query.state.data?.documents.some((document) => isActive(document.status)) === true
-        ? POLL_MS
-        : false,
+    refetchInterval: (query) => pollListWhileActive(query.state.data?.documents),
   });
 }
 
@@ -33,8 +42,7 @@ export function useDocument(id: string) {
   return useQuery({
     queryKey: keys.document(id),
     queryFn: () => api.getDocument(id),
-    refetchInterval: (query) =>
-      query.state.data !== undefined && isActive(query.state.data.status) ? POLL_MS : false,
+    refetchInterval: (query) => pollWhileActive(query.state.data?.status),
   });
 }
 
@@ -44,8 +52,7 @@ export function useVersion(id: string, number: number | undefined) {
     queryKey: keys.version(id, number ?? 0),
     queryFn: () => api.getVersion(id, number ?? 0),
     enabled: number !== undefined,
-    refetchInterval: (query) =>
-      query.state.data !== undefined && isActive(query.state.data.status) ? POLL_MS : false,
+    refetchInterval: (query) => pollWhileActive(query.state.data?.status),
   });
 }
 

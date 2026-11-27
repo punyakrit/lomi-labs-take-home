@@ -63,13 +63,32 @@ export async function forward(
       redirect: 'manual',
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(config.API_PROXY_TIMEOUT_MS)]),
     } as RequestInit & { duplex: 'half' });
-  } catch {
-    return problem(
-      502,
-      'API_UNAVAILABLE',
-      'API unavailable',
-      'The review service could not be reached. Try again in a moment.',
+  } catch (error) {
+    const timedOut = error instanceof Error && error.name === 'TimeoutError';
+    // One JSON line on stderr, like the other services' logs: the path, never a body.
+    process.stderr.write(
+      `${JSON.stringify({
+        level: 'error',
+        service: 'web',
+        msg: timedOut ? 'api did not answer in time' : 'api unreachable',
+        method: request.method,
+        path: target.pathname,
+        error: error instanceof Error ? error.message : String(error),
+      })}\n`,
     );
+    return timedOut
+      ? problem(
+          504,
+          'API_UNAVAILABLE',
+          'API timeout',
+          'The review service did not answer in time. Try again in a moment.',
+        )
+      : problem(
+          502,
+          'API_UNAVAILABLE',
+          'API unavailable',
+          'The review service could not be reached. Try again in a moment.',
+        );
   }
 
   const responseHeaders = new Headers();

@@ -68,7 +68,25 @@ describe('the same-origin API proxy (ADR 0014)', () => {
     }
   });
 
+  it('answers 504 when the API does not answer in time, and logs both failures', async () => {
+    const log = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    stubFetch(new DOMException('The operation timed out.', 'TimeoutError'));
+    const timedOut = await forward(
+      new Request('http://web.local/api/documents'),
+      ['documents'],
+      config,
+    );
+    expect(timedOut.status).toBe(504);
+    stubFetch(new TypeError('fetch failed'));
+    await forward(new Request('http://web.local/api/documents'), ['documents'], config);
+    expect(
+      log.mock.calls.map(([line]) => JSON.parse(String(line)) as { msg: string }),
+    ).toMatchObject([{ msg: 'api did not answer in time' }, { msg: 'api unreachable' }]);
+    log.mockRestore();
+  });
+
   it('answers 502 problem details when the API cannot be reached', async () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     stubFetch(new TypeError('fetch failed'));
     const response = await forward(
       new Request('http://web.local/api/documents'),
