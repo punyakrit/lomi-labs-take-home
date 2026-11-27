@@ -53,15 +53,15 @@ flowchart LR
   Processor --> LLM --> Claude
 ```
 
-| Unit | Responsibility | Depends on |
-|---|---|---|
-| `apps/api` | HTTP API. Routes validate input with zod and map results to HTTP; application services own the transactions. | `contracts`, `core`, `db`, BullMQ (producer) |
-| `apps/worker` | Claims runs, parses PDFs, calls the LLM, validates evidence, commits results; reconciles Postgres with the queue. Exposes `/healthz`. | `contracts`, `core`, `db`, BullMQ, unpdf, Anthropic SDK |
-| `apps/web` | Review UI. Talks to the API only, through a same-origin proxy route ([ADR 0014](adr/0014-web-talks-to-api-through-same-origin-proxy.md)). | `contracts` |
-| `packages/core` | Pure domain logic, no I/O: field catalogue, value normalisation, evidence location and validation, carry-over decision, run transition rules, prompt and response schema, error taxonomy. | zod |
-| `packages/contracts` | Zod schemas and types for HTTP requests/responses and the queue job payload. The only package `web` imports. | zod |
-| `packages/db` | Prisma schema, migrations, client factory, seed, and the guarded data-access functions (claim, heartbeat, fenced commit, supersede, reconcile scan) that enforce database invariants. | Prisma 7, `core` |
-| `packages/tsconfig`, `packages/eslint-config` | Shared strict TypeScript presets and ESLint flat configs, including import-boundary rules. | n/a |
+| Unit                                          | Responsibility                                                                                                                                                                            | Depends on                                              |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `apps/api`                                    | HTTP API. Routes validate input with zod and map results to HTTP; application services own the transactions.                                                                              | `contracts`, `core`, `db`, BullMQ (producer)            |
+| `apps/worker`                                 | Claims runs, parses PDFs, calls the LLM, validates evidence, commits results; reconciles Postgres with the queue. Exposes `/healthz`.                                                     | `contracts`, `core`, `db`, BullMQ, unpdf, Anthropic SDK |
+| `apps/web`                                    | Review UI. Talks to the API only, through a same-origin proxy route ([ADR 0014](adr/0014-web-talks-to-api-through-same-origin-proxy.md)).                                                 | `contracts`                                             |
+| `packages/core`                               | Pure domain logic, no I/O: field catalogue, value normalisation, evidence location and validation, carry-over decision, run transition rules, prompt and response schema, error taxonomy. | zod                                                     |
+| `packages/contracts`                          | Zod schemas and types for HTTP requests/responses and the queue job payload. The only package `web` imports.                                                                              | zod                                                     |
+| `packages/db`                                 | Prisma schema, migrations, client factory, seed, and the guarded data-access functions (claim, heartbeat, fenced commit, supersede, reconcile scan) that enforce database invariants.     | Prisma 7, `core`                                        |
+| `packages/tsconfig`, `packages/eslint-config` | Shared strict TypeScript presets and ESLint flat configs, including import-boundary rules.                                                                                                | n/a                                                     |
 
 Boundary rules are enforced by lint: `core` and `contracts` cannot import I/O libraries or other workspace packages except `core` from `contracts`; `web` can import only `contracts` ([ADR 0001](adr/0001-monorepo-layout-and-package-boundaries.md)).
 
@@ -159,13 +159,13 @@ Why it is shaped this way:
 
 Database-enforced invariants (not just application checks):
 
-| Invariant | Enforcement |
-|---|---|
-| At most one active run per version | partial unique index on `extraction_run(version_id) WHERE status IN ('queued','extracting')` |
-| At most one successful run per version | partial unique index on `extraction_run(version_id) WHERE status = 'extracted'` |
-| One value per field per version | unique `(version_id, field_key)` |
-| Version numbers are dense and unique | unique `(document_id, number)`; number comes from an atomic increment on the document row |
-| A stale worker cannot commit | every write by a worker matches `current_attempt_id` and `status = 'extracting'` |
+| Invariant                              | Enforcement                                                                                  |
+| -------------------------------------- | -------------------------------------------------------------------------------------------- |
+| At most one active run per version     | partial unique index on `extraction_run(version_id) WHERE status IN ('queued','extracting')` |
+| At most one successful run per version | partial unique index on `extraction_run(version_id) WHERE status = 'extracted'`              |
+| One value per field per version        | unique `(version_id, field_key)`                                                             |
+| Version numbers are dense and unique   | unique `(document_id, number)`; number comes from an atomic increment on the document row    |
+| A stale worker cannot commit           | every write by a worker matches `current_attempt_id` and `status = 'extracting'`             |
 
 Prisma's schema language cannot express partial indexes, so they are added in hand-edited migration SQL and covered by an integration test that fails if a later migration drops them.
 
@@ -237,31 +237,40 @@ Rules that keep the two stores consistent:
 
 JSON over HTTP. Request bodies and responses are defined as zod schemas in `packages/contracts` and validated at the API boundary; the web app parses responses with the same schemas. Errors use RFC 9457 problem details (`application/problem+json`) with a stable `code`.
 
-| Method and path | Purpose | Success | Notable errors |
-|---|---|---|---|
-| `POST /documents` | Multipart: `type`, optional `title`, `file`. Creates document, version 1 and a queued run. | `201` + document detail, `Location` | `400` invalid type, `413` too large (10 MB default), `415` not a PDF (magic bytes checked) |
-| `POST /documents/:id/versions` | Multipart: `file`. Creates version N+1 and a queued run; supersedes active runs of older versions. | `201` + document detail | `404`, `413`, `415` |
-| `GET /documents` | List: title, type, status, current version number, progress. | `200` | |
-| `GET /documents/:id` | Current version, status, run info (attempt, failure reason), version history, values once extracted. | `200` | `404` |
-| `GET /documents/:id/versions/:number` | Any version, read-only, including `text` (parsed text) for highlighting. | `200` | `404` |
-| `GET /documents/:id/progress` | `{ versionNumber, status, pending, approved, corrected, carriedOver, total }` for the current version. | `200` | `404` |
-| `POST /values/:id/review` | `{ action: "approve", note? }` or `{ action: "correct", value, note? }`. Appends a review. | `201` + updated value | `400` value fails type validation, `404`, `409 VERSION_NOT_CURRENT` |
-| `POST /documents/:id/retry` | New run for the current version when its latest run is `failed`. | `202` + run | `409 RUN_NOT_RETRYABLE` |
-| `GET /healthz`, `GET /readyz` | Liveness; readiness checks Postgres. Redis is reported but does not fail readiness, because uploads work without it. | `200` | `503` |
+| Method and path                       | Purpose                                                                                                              | Success                             | Notable errors                                                                             |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------ |
+| `POST /documents`                     | Multipart: `type`, optional `title`, `file`. Creates document, version 1 and a queued run.                           | `201` + document detail, `Location` | `400` invalid type, `413` too large (10 MB default), `415` not a PDF (magic bytes checked) |
+| `POST /documents/:id/versions`        | Multipart: `file`. Creates version N+1 and a queued run; supersedes active runs of older versions.                   | `201` + document detail             | `404`, `413`, `415`                                                                        |
+| `GET /documents`                      | List: title, type, status, current version number, progress.                                                         | `200`                               |                                                                                            |
+| `GET /documents/:id`                  | Current version, status, run info (attempt, failure reason), version history, values once extracted.                 | `200`                               | `404`                                                                                      |
+| `GET /documents/:id/versions/:number` | Any version, read-only, including `text` (parsed text) for highlighting.                                             | `200`                               | `404`                                                                                      |
+| `GET /documents/:id/progress`         | `{ versionNumber, status, pending, approved, corrected, carriedOver, total }` for the current version.               | `200`                               | `404`                                                                                      |
+| `POST /values/:id/review`             | `{ action: "approve", note? }` or `{ action: "correct", value, note? }`. Appends a review.                           | `201` + updated value               | `400` value fails type validation, `404`, `409 VERSION_NOT_CURRENT`                        |
+| `POST /documents/:id/retry`           | New run for the current version when its latest run is `failed`.                                                     | `202` + run                         | `409 RUN_NOT_RETRYABLE`                                                                    |
+| `GET /healthz`, `GET /readyz`         | Liveness; readiness checks Postgres. Redis is reported but does not fail readiness, because uploads work without it. | `200`                               | `503`                                                                                      |
 
 A value in responses:
 
 ```jsonc
 {
-  "id": "…", "field": "total_amount", "type": "money", "label": "Total amount",
-  "status": "found",                       // or "gap"
+  "id": "…",
+  "field": "total_amount",
+  "type": "money",
+  "label": "Total amount",
+  "status": "found", // or "gap"
   "value": { "amount": "5230.29", "currency": "USD" },
   "raw": "$5,230.29",
   "evidence": { "quote": "Total Due: $5,230.29", "start": 812, "end": 832 },
-  "gap": null,                              // { "reason": "quote_not_in_text", "detail": "…" }
+  "gap": null, // { "reason": "quote_not_in_text", "detail": "…" }
   "review": { "state": "pending", "current": null }, // approved | corrected | carried_over
-  "comparison": "changed",                  // new | unchanged | changed | not_comparable
-  "previous": { "versionNumber": 1, "value": { "amount": "4815.00", "currency": "USD" }, "raw": "…", "quote": "…", "review": { "action": "approve" } }
+  "comparison": "changed", // new | unchanged | changed | not_comparable
+  "previous": {
+    "versionNumber": 1,
+    "value": { "amount": "4815.00", "currency": "USD" },
+    "raw": "…",
+    "quote": "…",
+    "review": { "action": "approve" },
+  },
 }
 ```
 
@@ -282,13 +291,13 @@ Validation for each expected field, in order (all pure functions in `packages/co
 
 Canonical values (equality for carry-over is deep equality of these):
 
-| Type | Raw examples | Canonical |
-|---|---|---|
-| `string` | `MERIDIAN OFFICE SUPPLIES LLC` | whitespace-collapsed string |
-| `date` | `2025-09-14`, `March 1, 2025` | `"2025-03-01"`; all-numeric dates other than ISO are rejected as ambiguous |
-| `money` | `$5,230.29`, `$1,985` | `{ "amount": "5230.29", "currency": "USD" }`, decimal string, `$` read as USD |
-| `number` | `24`, `twenty-four (24)` | `"24"` when exactly one numeric token is present |
-| `percent` | `4.2%` | `"4.2"` |
+| Type      | Raw examples                   | Canonical                                                                     |
+| --------- | ------------------------------ | ----------------------------------------------------------------------------- |
+| `string`  | `MERIDIAN OFFICE SUPPLIES LLC` | whitespace-collapsed string                                                   |
+| `date`    | `2025-09-14`, `March 1, 2025`  | `"2025-03-01"`; all-numeric dates other than ISO are rejected as ambiguous    |
+| `money`   | `$5,230.29`, `$1,985`          | `{ "amount": "5230.29", "currency": "USD" }`, decimal string, `$` read as USD |
+| `number`  | `24`, `twenty-four (24)`       | `"24"` when exactly one numeric token is present                              |
+| `percent` | `4.2%`                         | `"4.2"`                                                                       |
 
 Two verbatim checks mean the model cannot introduce a value that is not literally in the document; prompt injection inside a document can at most make it choose a different verbatim string, which a reviewer still has to approve. The parsed text comes from unpdf (`pdf.js`, evaluation disabled); a spike on the fixtures showed it keeps line structure and collapses column padding ([ADR 0013](adr/0013-pdf-text-extraction-with-unpdf.md)). The lease's `twenty-four (24)\nmonths` shows why newlines must match spaces.
 
@@ -306,7 +315,7 @@ When version N commits, inside the same transaction:
 Why this holds up ([ADR 0008](adr/0008-carry-over-rule.md)):
 
 - **Text moving around does not matter.** The check is "does the old evidence still exist anywhere", not "at the same offset", so inserted paragraphs and reflowed columns do not reset reviews.
-- **A different but equivalent quote is tolerated.** We test the *old* quote against the *new text*, never quote against quote. If the model picks `INV-2025-0847` this time and `Invoice Number: INV-2025-0847` last time, the old passage still exists and the value is equal, so the review carries.
+- **A different but equivalent quote is tolerated.** We test the _old_ quote against the _new text_, never quote against quote. If the model picks `INV-2025-0847` this time and `Invoice Number: INV-2025-0847` last time, the old passage still exists and the value is equal, so the review carries.
 - **Both conditions are needed.** Same value but evidence gone means the passage the reviewer approved no longer exists. Evidence present but a different value means the model read something else this time. Either way a human looks again.
 - **Corrections carry too.** If the reviewer corrected v1 and v2's extraction and evidence are unchanged, the correction still applies.
 - **On the fixtures**: v2 changes the due date (`Due Date: 2025-10-14` is gone) and the total (`Total Due: $5,230.29` is gone). Invoice number, issue date and vendor carry over. The reviewer sees exactly two pending values.
@@ -316,40 +325,40 @@ Why this holds up ([ADR 0008](adr/0008-carry-over-rule.md)):
 
 ## 9. Failure modes
 
-| Failure (from the brief or found in design) | Outcome | Mechanism |
-|---|---|---|
-| LLM is slow when a user uploads | Upload returns in one DB round trip with `queued` | No parsing or LLM in the request path |
-| `docker compose restart` mid-extraction | Completes after restart | SIGTERM: worker stops claiming, aborts the in-flight call after the grace period, releases the lease (`extracting` to `queued`); the reconciler re-adds on start |
-| Worker container killed (SIGKILL) mid-extraction | Completes, or `failed` with reason after 3 attempts | Lease expires within 30 s; the reconciler re-adds; next claim is attempt + 1 |
-| Same version extracted twice (retry, crash recovery, double click, duplicate job) | One set of values | Partial unique indexes, guarded claim, fencing, unique `(version, field)` |
-| LLM 429 / 5xx / overloaded / timeout | Retried with backoff, then `failed` and retryable | Error taxonomy in `core`; attempts counted in Postgres |
-| LLM auth error, bad request, refusal, truncated output | `failed` immediately with the reason | Classified as permanent |
-| PDF cannot be parsed, or has no text layer | `failed` with reason (`pdf_unreadable`, `no_text`) | Parsing runs inside the run; the upload only checks size and `%PDF-` magic bytes |
-| Redis `FLUSHALL` then restart | Nothing lost; mid-extraction documents complete | Postgres untouched; reconciler re-adds `queued` and expired-lease runs; an in-flight worker still commits through its valid lease |
-| Redis down during upload | Upload succeeds; extraction starts when Redis returns | Commit-then-enqueue, fail-fast producer, reconciler |
-| Postgres down | API returns 503; nothing half-written | Readiness fails; jobs error and are retried by BullMQ; leases expire and recovery resumes |
-| Worker dies after the LLM answered, before commit | Re-run (one extra LLM call), same outcome | Single commit transaction; nothing partial |
-| Worker dies after commit, before BullMQ acknowledges | No-op on redelivery | Run is terminal; claim matches nothing |
-| Model invents a quote | Gap `quote_not_in_text` with the rejected quote visible | Verbatim check against this version's text |
-| Model quotes a real line but reports another value | Gap `raw_not_in_quote` | Raw-in-quote check |
-| Field absent from the document (`median_household_income`) | Gap `not_found` with the model's note | Explicit status in the output schema |
-| New version while the previous one is extracting | New version becomes current; older run `superseded` | Supersede in the upload transaction; fencing; heartbeat abort |
-| Two new versions uploaded at the same moment | Both stored as N+1 and N+2; N+1's run superseded | Atomic version counter on the document row |
-| Review of an older version | `409 VERSION_NOT_CURRENT` | Service check |
-| Several worker replicas reconcile at once | No duplicates | Job-id dedupe plus guarded claim |
-| Prompt injection inside a PDF | Cannot create unverifiable values | Document passed as delimited data; schema-constrained output; both verbatim checks; every value needs human review |
+| Failure (from the brief or found in design)                                       | Outcome                                                 | Mechanism                                                                                                                                                        |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| LLM is slow when a user uploads                                                   | Upload returns in one DB round trip with `queued`       | No parsing or LLM in the request path                                                                                                                            |
+| `docker compose restart` mid-extraction                                           | Completes after restart                                 | SIGTERM: worker stops claiming, aborts the in-flight call after the grace period, releases the lease (`extracting` to `queued`); the reconciler re-adds on start |
+| Worker container killed (SIGKILL) mid-extraction                                  | Completes, or `failed` with reason after 3 attempts     | Lease expires within 30 s; the reconciler re-adds; next claim is attempt + 1                                                                                     |
+| Same version extracted twice (retry, crash recovery, double click, duplicate job) | One set of values                                       | Partial unique indexes, guarded claim, fencing, unique `(version, field)`                                                                                        |
+| LLM 429 / 5xx / overloaded / timeout                                              | Retried with backoff, then `failed` and retryable       | Error taxonomy in `core`; attempts counted in Postgres                                                                                                           |
+| LLM auth error, bad request, refusal, truncated output                            | `failed` immediately with the reason                    | Classified as permanent                                                                                                                                          |
+| PDF cannot be parsed, or has no text layer                                        | `failed` with reason (`pdf_unreadable`, `no_text`)      | Parsing runs inside the run; the upload only checks size and `%PDF-` magic bytes                                                                                 |
+| Redis `FLUSHALL` then restart                                                     | Nothing lost; mid-extraction documents complete         | Postgres untouched; reconciler re-adds `queued` and expired-lease runs; an in-flight worker still commits through its valid lease                                |
+| Redis down during upload                                                          | Upload succeeds; extraction starts when Redis returns   | Commit-then-enqueue, fail-fast producer, reconciler                                                                                                              |
+| Postgres down                                                                     | API returns 503; nothing half-written                   | Readiness fails; jobs error and are retried by BullMQ; leases expire and recovery resumes                                                                        |
+| Worker dies after the LLM answered, before commit                                 | Re-run (one extra LLM call), same outcome               | Single commit transaction; nothing partial                                                                                                                       |
+| Worker dies after commit, before BullMQ acknowledges                              | No-op on redelivery                                     | Run is terminal; claim matches nothing                                                                                                                           |
+| Model invents a quote                                                             | Gap `quote_not_in_text` with the rejected quote visible | Verbatim check against this version's text                                                                                                                       |
+| Model quotes a real line but reports another value                                | Gap `raw_not_in_quote`                                  | Raw-in-quote check                                                                                                                                               |
+| Field absent from the document (`median_household_income`)                        | Gap `not_found` with the model's note                   | Explicit status in the output schema                                                                                                                             |
+| New version while the previous one is extracting                                  | New version becomes current; older run `superseded`     | Supersede in the upload transaction; fencing; heartbeat abort                                                                                                    |
+| Two new versions uploaded at the same moment                                      | Both stored as N+1 and N+2; N+1's run superseded        | Atomic version counter on the document row                                                                                                                       |
+| Review of an older version                                                        | `409 VERSION_NOT_CURRENT`                               | Service check                                                                                                                                                    |
+| Several worker replicas reconcile at once                                         | No duplicates                                           | Job-id dedupe plus guarded claim                                                                                                                                 |
+| Prompt injection inside a PDF                                                     | Cannot create unverifiable values                       | Document passed as delimited data; schema-constrained output; both verbatim checks; every value needs human review                                               |
 
 ## 10. Testing strategy
 
 Tests prove behaviour; the cheapest test that proves a behaviour wins. Vitest everywhere.
 
-| Layer | Runs against | Covers |
-|---|---|---|
-| Unit (`packages/core`) | Pure functions, no I/O | Whitespace-normalised location and offset mapping; each gap reason; every normaliser; carry-over on the real v1/v2 fixture text (exactly due date and total change); shifted-text and equivalent-quote cases; claim and transition rules; prompt and schema snapshots; a check that the field catalogue matches `fixtures/expected-fields.json` |
+| Layer                               | Runs against                                                                     | Covers                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unit (`packages/core`)              | Pure functions, no I/O                                                           | Whitespace-normalised location and offset mapping; each gap reason; every normaliser; carry-over on the real v1/v2 fixture text (exactly due date and total change); shifted-text and equivalent-quote cases; claim and transition rules; prompt and schema snapshots; a check that the field catalogue matches `fixtures/expected-fields.json`                                                 |
 | Integration (`db`, `api`, `worker`) | Real Postgres and Redis (CI service containers, local Compose), fake LLM adapter | Upload is a single transaction and returns before any extraction; duplicate and concurrent jobs produce one value set; lease expiry and recovery; attempts bounded across a Redis flush; `FLUSHALL` while queued and while extracting; Redis down at upload; permanent and retryable LLM errors; hallucinated quote; supersede race; v1 to v2 carry-over; review rules; partial indexes present |
-| API contract | Fastify `inject` | Status codes, problem details, zod response schemas |
-| LLM contract (opt-in) | Real Anthropic API, needs a key, not in CI | The three fixtures produce the expected values and the market report's income field is a gap; costs cents |
-| System smoke | `docker compose up` | Health checks pass, seed extracted, upload v2 of the invoice, two pending values |
+| API contract                        | Fastify `inject`                                                                 | Status codes, problem details, zod response schemas                                                                                                                                                                                                                                                                                                                                             |
+| LLM contract (opt-in)               | Real Anthropic API, needs a key, not in CI                                       | The three fixtures produce the expected values and the market report's income field is a gap; costs cents                                                                                                                                                                                                                                                                                       |
+| System smoke                        | `docker compose up`                                                              | Health checks pass, seed extracted, upload v2 of the invoice, two pending values                                                                                                                                                                                                                                                                                                                |
 
 Every bug gets a failing test first. Failure-mode tests drive the worker's processor function directly, so duplicate delivery and crashes are deterministic rather than timing-dependent.
 
@@ -374,4 +383,4 @@ The initial plan (eleven decisions in the Step 0 brief) is kept with these chang
 6. Parsing happens in the worker as part of the run, so a parse failure is a visible `failed` state ([ADR 0010](adr/0010-parse-in-the-worker-store-text-once.md)).
 7. Prompt and response are logged per attempt rather than per run ([ADR 0011](adr/0011-llm-structured-output-and-attempt-log.md)).
 8. Carry-over compares extracted values, not corrected ones; gaps never carry over ([ADR 0008](adr/0008-carry-over-rule.md)).
-9. Toolchain pins differ from "latest" where the latest breaks something we verified: pnpm 10 (not 12), ESLint 9 (not 10), TypeScript 6 (not 7) ([ADR 0002](adr/0002-toolchain-and-version-pins.md)).
+9. Toolchain pins differ from "latest" where the latest breaks something we verified: Node 24 LTS (Prisma does not list 26 yet), pnpm 10 (not 12), TypeScript 6 (not 7) ([ADR 0002](adr/0002-toolchain-and-version-pins.md)).

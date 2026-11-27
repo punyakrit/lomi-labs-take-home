@@ -10,7 +10,7 @@ When version N is extracted, reviews from the previous version should survive fo
 
 Baseline = newest older version with an `extracted` run. For each field, with `prev` from the baseline and `cur` from version N:
 
-- **Unchanged** when both are found, their canonical *extracted* values are equal, and `prev.quote` (whitespace-normalised) occurs anywhere in version N's normalised text. If `prev` has an effective review, copy it to `cur` as `carried_over`.
+- **Unchanged** when both are found, their canonical _extracted_ values are equal, and `prev.quote` (whitespace-normalised) occurs anywhere in version N's normalised text. If `prev` has an effective review, copy it to `cur` as `carried_over`.
 - **Not comparable** when either side is a gap: pending. A gap has no evidence to anchor on.
 - **Changed** otherwise: pending.
 - `cur.previous_value_id = prev.id` in every case, so the UI shows the previous value and review.

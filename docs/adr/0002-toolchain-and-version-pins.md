@@ -4,29 +4,32 @@ Date: 2026-11-27 · Status: Accepted
 
 ## Context
 
-All dependencies are pinned to exact versions. "Latest" on npm is not always the right pin: several current majors break tools we depend on. Each choice below was checked against the package's published peer ranges, release notes or a local reproduction on 2026-11-27.
+All dependencies are pinned to exact versions (`savePrefix: ''`). "Latest" on npm is not always the right pin: some current majors break tools we depend on, and some older lines are end-of-life. Each choice below was checked on 2026-11-27 against the package's published peer ranges, support policy, release notes or a local reproduction.
 
 ## Decision
 
-| Tool | Pin | Why not the newest |
-|---|---|---|
-| Node.js | 26 (Active LTS "Lithium"), images `node:26.13.1-slim` | n/a, current LTS |
-| pnpm | 10.34.9 via `packageManager` | pnpm 12 ships a new binary layout; pnpm 10.12 could not auto-switch to it ("Failed to switch pnpm to v12.23.0", reproduced locally). Reviewers' machines commonly have pnpm 9/10, which auto-switch to 10.34.9. |
-| TypeScript | 6.0.3 | TypeScript 7 (native port) is not supported by typescript-eslint 8.74 (peer `typescript <6.1.0`), and `eslint-config-next` needs the TS 6 compiler API. |
-| ESLint | 9.39.5 | ESLint 10 is out, but `eslint-plugin-react`, `eslint-plugin-import` and `eslint-plugin-jsx-a11y` (pulled in by `eslint-config-next`) cap their peer range at ESLint 9. |
-| Turborepo | 2.11.13 | n/a |
-| Prisma | 7.10.1 (`prisma`, `@prisma/client`, `@prisma/adapter-pg`) | The `prisma` package's `latest` tag points at `8.0.0-rc.36` while `@prisma/client`'s points at 7.10.1. We pin the stable 7.x line for both. |
-| Next.js / React | 16.4.6 / 19.3.1 | n/a |
-| Fastify | 5.12.8 | n/a (6.0 is alpha) |
-| BullMQ | 6.7.10 with ioredis 6.1.0 | n/a; ioredis is an optional peer in BullMQ 6 and must be installed explicitly |
-| Vitest | 5.1.2 with Vite 8.4.0 | n/a; Vite is a required peer |
-| zod | 4.6.7 | n/a |
-| Postgres / Redis images | `postgres:18.7`, `redis:8.12.0` | n/a |
+| Tool              | Pin                                                                  | Evidence                                                                                                                                                                                                                                                                                                                                 |
+| ----------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Node.js           | 24 LTS: `.nvmrc` = 24, images `node:24.22.3-slim`, `engines >=24.11` | Node 26 is the Active LTS, but Prisma 7.10.1's install check lists only 20.19+, 22.12+ and 24.0+ as supported and warns on 26. Node 24 is in maintenance LTS until April 2028 and every dependency here supports it. Node 26 works locally (verified) and is the upgrade target once Prisma lists it.                                    |
+| pnpm              | 10.34.9 via `packageManager`                                         | pnpm 12 ships a new binary layout; pnpm 10.12 could not auto-switch to it ("Failed to switch pnpm to v12.23.0", reproduced). pnpm 9/10, common on reviewers' machines, auto-switch to 10.34.9.                                                                                                                                           |
+| TypeScript        | 6.0.3                                                                | TypeScript 7 (native port) is not supported by typescript-eslint 8.74 (peer `typescript <6.1.0`), and `eslint-config-next` needs the TS 6 compiler API (Next.js docs).                                                                                                                                                                   |
+| ESLint            | 10.15.0, `@eslint/js` 10.0.1                                         | ESLint 9 reached end of life on 2026-08-06 (eslint.org version support). `eslint-config-next` 16.4+ supports ESLint 10, but three plugins it depends on (`eslint-plugin-react`, `-import`, `-jsx-a11y`) still cap their peer range at 9; the exception is declared in `pnpm-workspace.yaml` (`peerDependencyRules`) rather than ignored. |
+| typescript-eslint | 8.74.0                                                               | Supports ESLint 10 and TypeScript < 6.1.                                                                                                                                                                                                                                                                                                 |
+| Turborepo         | 2.11.13                                                              | Current.                                                                                                                                                                                                                                                                                                                                 |
+| Prisma            | 7.10.1 (`prisma`, `@prisma/client`, `@prisma/adapter-pg`)            | The `prisma` package's `latest` tag points at `8.0.0-rc.36` while `@prisma/client`'s points at 7.10.1. We pin the stable 7.x line for all three.                                                                                                                                                                                         |
+| Next.js / React   | 16.4.6 / 19.3.1                                                      | Current.                                                                                                                                                                                                                                                                                                                                 |
+| Fastify           | 5.12.8                                                               | Current stable (6.0 is alpha).                                                                                                                                                                                                                                                                                                           |
+| BullMQ            | 6.7.10 with ioredis 6.1.0                                            | ioredis is an optional peer in BullMQ 6 and must be installed explicitly.                                                                                                                                                                                                                                                                |
+| Vitest            | 5.1.2 with Vite 8.4.0                                                | Vite is a required peer of Vitest 5.                                                                                                                                                                                                                                                                                                     |
+| zod               | 4.6.7                                                                | Current.                                                                                                                                                                                                                                                                                                                                 |
+| Images            | `postgres:18.7`, `redis:8.12.0`                                      | Current patch releases.                                                                                                                                                                                                                                                                                                                  |
 
-Later packages (Anthropic SDK, unpdf, multipart) are pinned when introduced, with the same check.
+Dependency install scripts are blocked by default; only `@prisma/engines` (downloads the schema engine used by `migrate deploy`) and `prisma` (Node version check) are allowed, in `pnpm-workspace.yaml`.
+
+Packages introduced later (Anthropic SDK, unpdf, multipart, test utilities) are pinned when introduced, with the same checks.
 
 ## Consequences
 
-- Renovate-style upgrades are deliberate: bump, read the release notes, run the full pipeline.
-- When typescript-eslint supports TypeScript 7, or `eslint-config-next`'s plugins support ESLint 10, revisit this record.
+- Upgrades are deliberate: bump, read the release notes, run `pnpm check` and the Compose smoke test.
+- Revisit when Prisma supports Node 26, when typescript-eslint supports TypeScript 7, and when Next's ESLint plugins declare ESLint 10.
 - TypeScript 6 changed defaults (`types: []`, `rootDir` = tsconfig directory, `strict: true`), so the shared presets set `types` and `rootDir` explicitly.

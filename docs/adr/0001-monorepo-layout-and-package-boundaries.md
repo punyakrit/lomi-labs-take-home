@@ -16,7 +16,7 @@ pnpm workspaces + Turborepo, with:
 - `packages/db`: Prisma schema, migrations, seed, client factory and the guarded data-access functions (claim, heartbeat, fenced commit, supersede, reconcile scan). Database invariants live next to the schema that defines them.
 - `packages/tsconfig`, `packages/eslint-config`: shared strict configuration.
 
-Workspace packages are *compiled* (`tsc` to `dist/`, `exports` pointing at `dist`), so `turbo run build` has a real dependency graph (`dependsOn: ["^build"]`) and production images run plain JavaScript. Boundaries are enforced with `no-restricted-imports` rules in each package's ESLint config.
+Workspace packages are _compiled_ (`tsc` to `dist/`, `exports` pointing at `dist`), so `turbo run build` has a real dependency graph (`dependsOn: ["^build"]`) and production images run plain JavaScript. Boundaries are enforced with `no-restricted-imports` rules in each package's ESLint config.
 
 ## Consequences
 
