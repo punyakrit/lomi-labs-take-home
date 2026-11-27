@@ -1,3 +1,11 @@
+export {
+  COMPARISONS,
+  decideCarryOver,
+  type BaselineValue,
+  type CarryOverDecision,
+  type Comparison,
+} from './carry-over.ts';
+export { MAX_CORRECTION_LENGTH, validateCorrection } from './correction.ts';
 export { DOCUMENT_TYPES, isDocumentType, type DocumentType } from './document-types.ts';
 export {
   collapseWhitespace,
