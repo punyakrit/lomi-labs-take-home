@@ -28,6 +28,11 @@
       "dependsOn": ["^build", "generate"],
       "cache": false,
       "persistent": true
+    },
+    "test:integration": {
+      "dependsOn": ["^build", "generate"],
+      "cache": false,
+      "passThroughEnv": ["TEST_DATABASE_URL", "TEST_REDIS_URL"]
     }
   }
 }

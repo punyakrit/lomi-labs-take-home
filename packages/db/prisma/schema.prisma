@@ -1,4 +1,6 @@
-// Data model: docs/DESIGN.md section 3. Models are added in Step 1 with their migration.
+// Data model: docs/DESIGN.md section 3. Postgres is the system of record (ADR 0003).
+// Invariants Prisma cannot express (CHECK constraints) are added in hand-edited migration SQL
+// and covered by integration tests in src/schema.int.test.ts.
 
 generator client {
   provider               = "prisma-client"
@@ -7,8 +9,265 @@ generator client {
   moduleFormat           = "esm"
   generatedFileExtension = "ts"
   importFileExtension    = "js"
+  previewFeatures        = ["partialIndexes"]
 }
 
 datasource db {
   provider = "postgresql"
+}
+
+enum DocumentType {
+  invoice
+  lease
+  market_report
+
+  @@map("document_type")
+}
+
+enum RunStatus {
+  queued
+  extracting
+  extracted
+  failed
+  superseded
+
+  @@map("run_status")
+}
+
+enum RunTrigger {
+  upload
+  seed
+  retry
+
+  @@map("run_trigger")
+}
+
+enum AttemptOutcome {
+  succeeded
+  retryable_error
+  failed
+  lease_lost
+  superseded
+  released
+
+  @@map("attempt_outcome")
+}
+
+enum FieldType {
+  string
+  date
+  money
+  number
+  percent
+
+  @@map("field_type")
+}
+
+enum GapReason {
+  missing_from_response
+  not_found
+  quote_not_in_text
+  raw_not_in_quote
+  unparseable_value
+
+  @@map("gap_reason")
+}
+
+enum Comparison {
+  new
+  unchanged
+  changed
+  not_comparable
+
+  @@map("comparison")
+}
+
+enum ReviewAction {
+  approve
+  correct
+
+  @@map("review_action")
+}
+
+enum ReviewOrigin {
+  reviewer
+  carried_over
+
+  @@map("review_origin")
+}
+
+/// A logical document (one invoice, one lease) with an append-only list of versions.
+model Document {
+  id                  String       @id @default(uuid(7)) @db.Uuid
+  /// Stable id from fixtures/documents.json; makes the seed idempotent. Null for uploads.
+  externalRef         String?      @unique @map("external_ref")
+  type                DocumentType
+  title               String
+  /// Atomic counter: incrementing it locks the row, which serialises version uploads.
+  latestVersionNumber Int          @default(0) @map("latest_version_number")
+  createdAt           DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  versions DocumentVersion[]
+
+  @@index([createdAt(sort: Desc)])
+  @@map("document")
+}
+
+/// An immutable uploaded PDF. parsed_text is written once by the first run that parses it.
+model DocumentVersion {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  documentId String    @map("document_id") @db.Uuid
+  number     Int
+  fileName   String    @map("file_name")
+  sizeBytes  Int       @map("size_bytes")
+  sha256     String
+  parsedText String?   @map("parsed_text")
+  /// Parser name and version that produced parsed_text, e.g. "unpdf@2.2.3".
+  parser     String?
+  pageCount  Int?      @map("page_count")
+  parsedAt   DateTime? @map("parsed_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  document Document         @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  file     VersionFile?
+  runs     ExtractionRun[]
+  values   ExtractedValue[]
+
+  @@unique([documentId, number])
+  @@map("document_version")
+}
+
+/// The original PDF bytes, kept apart so listing versions never reads blobs.
+model VersionFile {
+  versionId String @id @map("version_id") @db.Uuid
+  bytes     Bytes
+
+  version DocumentVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+
+  @@map("version_file")
+}
+
+/// Durable intent to extract a version (the outbox record, ADR 0004). Its id is the BullMQ job id.
+model ExtractionRun {
+  id               String     @id @default(uuid(7)) @db.Uuid
+  versionId        String     @map("version_id") @db.Uuid
+  status           RunStatus  @default(queued)
+  trigger          RunTrigger
+  /// For a user retry: the failed run this one retries.
+  retryOfRunId     String?    @map("retry_of_run_id") @db.Uuid
+  attemptCount     Int        @default(0) @map("attempt_count")
+  maxAttempts      Int        @default(3) @map("max_attempts")
+  /// Fencing token: id of the attempt that currently holds the lease (ADR 0005).
+  currentAttemptId String?    @map("current_attempt_id") @db.Uuid
+  leaseExpiresAt   DateTime?  @map("lease_expires_at") @db.Timestamptz(3)
+  lastErrorCode    String?    @map("last_error_code")
+  lastErrorMessage String?    @map("last_error_message")
+  failureCode      String?    @map("failure_code")
+  failureMessage   String?    @map("failure_message")
+  queuedAt         DateTime   @default(now()) @map("queued_at") @db.Timestamptz(3)
+  startedAt        DateTime?  @map("started_at") @db.Timestamptz(3)
+  finishedAt       DateTime?  @map("finished_at") @db.Timestamptz(3)
+  createdAt        DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  version  DocumentVersion     @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  retryOf  ExtractionRun?      @relation("RunRetries", fields: [retryOfRunId], references: [id], onDelete: Restrict)
+  retries  ExtractionRun[]     @relation("RunRetries")
+  attempts ExtractionAttempt[]
+  values   ExtractedValue[]
+
+  /// At most one active run per version (ADR 0005).
+  @@unique([versionId], map: "extraction_run_one_active_per_version", where: raw("status = ANY (ARRAY['queued'::run_status, 'extracting'::run_status])"))
+  /// At most one successful run per version (ADR 0005).
+  @@unique([versionId], map: "extraction_run_one_extracted_per_version", where: raw("status = 'extracted'::run_status"))
+  @@index([status, leaseExpiresAt])
+  @@index([versionId, createdAt])
+  @@map("extraction_run")
+}
+
+/// One claim of a run by a worker. Its id is the fencing token; it logs the LLM call.
+model ExtractionAttempt {
+  id           String          @id @default(uuid(7)) @db.Uuid
+  runId        String          @map("run_id") @db.Uuid
+  number       Int
+  workerId     String          @map("worker_id")
+  /// Null while the attempt is in progress, or if the worker died.
+  outcome      AttemptOutcome?
+  model        String?
+  prompt       Json?
+  rawResponse  Json?           @map("raw_response")
+  stopReason   String?         @map("stop_reason")
+  requestId    String?         @map("request_id")
+  inputTokens  Int?            @map("input_tokens")
+  outputTokens Int?            @map("output_tokens")
+  usage        Json?
+  latencyMs    Int?            @map("latency_ms")
+  errorCode    String?         @map("error_code")
+  errorMessage String?         @map("error_message")
+  startedAt    DateTime        @default(now()) @map("started_at") @db.Timestamptz(3)
+  finishedAt   DateTime?       @map("finished_at") @db.Timestamptz(3)
+
+  run ExtractionRun @relation(fields: [runId], references: [id], onDelete: Restrict)
+
+  @@unique([runId, number])
+  @@map("extraction_attempt")
+}
+
+/// One extracted field of one version: a found value with verbatim evidence, or a gap with a reason.
+/// Never updated (ADR 0007).
+model ExtractedValue {
+  id               String     @id @default(uuid(7)) @db.Uuid
+  versionId        String     @map("version_id") @db.Uuid
+  runId            String     @map("run_id") @db.Uuid
+  fieldKey         String     @map("field_key")
+  fieldType        FieldType  @map("field_type")
+  /// Canonical value (see packages/core normalisers); null for a gap.
+  value            Json?
+  /// The value as written in the document.
+  raw              String?
+  quote            String?
+  /// Offsets of the quote in document_version.parsed_text.
+  quoteStart       Int?       @map("quote_start")
+  quoteEnd         Int?       @map("quote_end")
+  quoteOccurrences Int?       @map("quote_occurrences")
+  gapReason        GapReason? @map("gap_reason")
+  gapDetail        String?    @map("gap_detail")
+  /// What the model claimed when its evidence was rejected, shown to the reviewer.
+  rejectedQuote    String?    @map("rejected_quote")
+  rejectedRaw      String?    @map("rejected_raw")
+  previousValueId  String?    @map("previous_value_id") @db.Uuid
+  comparison       Comparison
+  createdAt        DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  version       DocumentVersion  @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  run           ExtractionRun    @relation(fields: [runId], references: [id], onDelete: Restrict)
+  previousValue ExtractedValue?  @relation("ValueHistory", fields: [previousValueId], references: [id], onDelete: Restrict)
+  nextValues    ExtractedValue[] @relation("ValueHistory")
+  reviews       Review[]
+
+  @@unique([versionId, fieldKey])
+  @@map("extracted_value")
+}
+
+/// A reviewer's decision beside a value, or a copy carried over from a previous version.
+/// Append-only; the latest review per value is the effective one (ADR 0007).
+model Review {
+  id                  String       @id @default(uuid(7)) @db.Uuid
+  /// Insertion order. "Latest review" orders by this, never by timestamp (ties are possible).
+  sequence            BigInt       @unique @default(autoincrement())
+  valueId             String       @map("value_id") @db.Uuid
+  action              ReviewAction
+  correctedValue      Json?        @map("corrected_value")
+  note                String?
+  origin              ReviewOrigin
+  carriedFromReviewId String?      @map("carried_from_review_id") @db.Uuid
+  createdAt           DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  value       ExtractedValue @relation(fields: [valueId], references: [id], onDelete: Restrict)
+  carriedFrom Review?        @relation("ReviewCarryOver", fields: [carriedFromReviewId], references: [id], onDelete: Restrict)
+  carriedTo   Review[]       @relation("ReviewCarryOver")
+
+  @@index([valueId, sequence(sort: Desc)])
+  @@map("review")
 }

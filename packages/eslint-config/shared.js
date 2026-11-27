@@ -18,10 +18,10 @@ export const typeAware = (tsconfigRootDir) => ({
 });
 
 /**
- * Tool configuration files outside `src` (eslint.config.js, prisma.config.ts, next.config.ts)
+ * Tool configuration files outside `src` (eslint.config.js, prisma.config.ts, vitest.*.ts)
  * are not part of any tsconfig, so they are linted without type information.
  */
 export const javascriptFiles = {
-  files: ['**/*.{js,mjs,cjs}', '*.config.ts'],
+  files: ['**/*.{js,mjs,cjs}', '*.config.ts', 'vitest.*.ts'],
   extends: [tseslint.configs.disableTypeChecked],
 };
