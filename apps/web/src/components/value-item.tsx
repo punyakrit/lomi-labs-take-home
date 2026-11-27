@@ -273,7 +273,11 @@ function ValueBody({
         effective
       )}
 
-      {corrected ? (
+      {corrected && value.value === null ? (
+        <p className="mt-1 text-xs text-muted">
+          Supplied by a reviewer: no passage in the document states it.
+        </p>
+      ) : corrected ? (
         <p className="mt-1 text-xs text-muted">
           Extracted value:{' '}
           <span className="tabular-nums">{formatValue(value.type, value.value)}</span>

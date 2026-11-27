@@ -123,6 +123,28 @@ describe('ValueItem states', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
   });
 
+  it('labels a value supplied for a gap as reviewer-supplied, with no passage behind it', () => {
+    renderWithProviders(
+      <Row
+        value={makeGap({
+          effectiveValue: { amount: '78400', currency: 'USD' },
+          review: {
+            state: 'corrected',
+            current: makeReview({
+              action: 'correct',
+              correctedValue: { amount: '78400', currency: 'USD' },
+            }),
+          },
+        })}
+      />,
+    );
+    expect(screen.getByText('78,400 USD')).toBeInTheDocument();
+    expect(
+      screen.getByText('Supplied by a reviewer: no passage in the document states it.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Extracted value/u)).not.toBeInTheDocument();
+  });
+
   it('does not repeat a model note that only restates the gap reason', () => {
     renderWithProviders(
       <Row
