@@ -305,7 +305,7 @@ Canonical values (equality for carry-over is deep equality of these):
 | `number`  | `24`, `twenty-four (24)`       | `"24"` when exactly one numeric token is present                              |
 | `percent` | `4.2%`                         | `"4.2"`                                                                       |
 
-Two verbatim checks mean the model cannot introduce a value that is not literally in the document; prompt injection inside a document can at most make it choose a different verbatim string, which a reviewer still has to approve. The parsed text comes from unpdf (`pdf.js`, evaluation disabled); a spike on the fixtures showed it keeps line structure and collapses column padding ([ADR 0013](adr/0013-pdf-text-extraction-with-unpdf.md)). The lease's `twenty-four (24)\nmonths` shows why newlines must match spaces.
+Two verbatim checks mean the model cannot introduce a value that is not literally in the document; prompt injection inside a document can at most make it choose a different verbatim string, which a reviewer still has to approve. The parsed text comes from unpdf (a `pdf.js` build with no code-evaluation path); a spike on the fixtures showed it keeps line structure and collapses column padding ([ADR 0013](adr/0013-pdf-text-extraction-with-unpdf.md)). The lease's `twenty-four (24)\nmonths` shows why newlines must match spaces.
 
 ## 8. Re-extraction and carry-over
 
