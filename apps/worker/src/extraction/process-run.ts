@@ -17,6 +17,7 @@ import {
   releaseRun,
   renewLease,
   requeueRun,
+  reserveModelCall,
   type PrismaClient,
 } from '@lomi/db';
 import type { Logger } from 'pino';
@@ -32,6 +33,8 @@ export interface RunProcessorDeps {
   readonly leaseMs: number;
   readonly heartbeatMs: number;
   readonly backoff: BackoffPolicy;
+  /** Model calls allowed per UTC day across all workers; null counts without limiting. */
+  readonly dailyCallLimit: number | null;
   readonly logger: Logger;
 }
 
@@ -100,6 +103,13 @@ export async function processRun(
       throw new ExtractionFailure(
         'llm_not_configured',
         'No LLM is configured (ANTHROPIC_API_KEY is not set). Configure it, then retry.',
+      );
+    }
+    if (!(await reserveModelCall(db, deps.dailyCallLimit))) {
+      const limit = String(deps.dailyCallLimit);
+      throw new ExtractionFailure(
+        'llm_daily_limit',
+        `The daily limit of ${limit} model ${deps.dailyCallLimit === 1 ? 'call' : 'calls'} was reached. Retry after 00:00 UTC.`,
       );
     }
     const result = await deps.model.extract(

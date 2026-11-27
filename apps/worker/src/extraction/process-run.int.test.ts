@@ -64,6 +64,7 @@ function deps(
     leaseMs: 30_000,
     heartbeatMs: 60_000,
     backoff: { baseMs: 1_000, maxMs: 60_000 },
+    dailyCallLimit: null,
     logger: silent,
     ...overrides,
   };
@@ -375,6 +376,26 @@ describe('failures', () => {
       kind: 'extracted',
     });
     expect(await valuesOf(versionId)).toHaveLength(5);
+  });
+
+  it('fails visibly with llm_daily_limit once the daily cap on model calls is reached', async () => {
+    const model = createFakeModel();
+    const first = await uploadInvoice();
+    const second = await uploadInvoice();
+    await expect(processRun(first.runId, deps(model, { dailyCallLimit: 1 }))).resolves.toEqual({
+      kind: 'extracted',
+    });
+    await expect(processRun(second.runId, deps(model, { dailyCallLimit: 1 }))).resolves.toEqual({
+      kind: 'failed',
+      code: 'llm_daily_limit',
+    });
+    expect(model.calls()).toBe(1);
+    expect((await run(second.runId)).failureMessage).toMatch(
+      /daily limit of 1 model call was reached.*00:00 UTC/u,
+    );
+    // The document is visibly failed and can be retried once the cap allows it.
+    const retried = await retryRun(db, second.documentId);
+    expect(retried.kind).toBe('retried');
   });
 
   it('fails with no_text for a PDF without a text layer, and pdf_unreadable for a broken one', async () => {

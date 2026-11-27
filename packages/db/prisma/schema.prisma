@@ -278,3 +278,12 @@ model Review {
   @@index([valueId, sequence(sort: Desc)])
   @@map("review")
 }
+
+/// LLM calls made per UTC day, for the daily cap that protects a public demo from runaway cost.
+/// Incremented atomically before each model call; the cap check is part of the same statement.
+model LlmUsageDay {
+  day   DateTime @id @db.Date
+  calls Int
+
+  @@map("llm_usage_day")
+}

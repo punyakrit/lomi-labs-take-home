@@ -16,6 +16,7 @@ describe('failure taxonomy', () => {
 
   it.each([
     'llm_not_configured',
+    'llm_daily_limit',
     'llm_auth',
     'llm_bad_request',
     'llm_refusal',

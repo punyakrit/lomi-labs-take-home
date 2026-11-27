@@ -53,7 +53,7 @@ export async function prepareTestDatabase(databaseUrl: string): Promise<void> {
 /** Empties every table. TRUNCATE does not fire the append-only row triggers. */
 export async function truncateAll(client: PrismaClient): Promise<void> {
   await client.$executeRawUnsafe(
-    'TRUNCATE TABLE review, extracted_value, extraction_attempt, extraction_run, version_file, document_version, document RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE llm_usage_day, review, extracted_value, extraction_attempt, extraction_run, version_file, document_version, document RESTART IDENTITY CASCADE',
   );
 }
 

@@ -17,6 +17,8 @@ const RETRYABLE_CODES = [
 const PERMANENT_CODES = [
   /** No API key is configured: visible in the UI, and retryable by a user once fixed. */
   'llm_not_configured',
+  /** The daily cap on model calls is reached (LLM_DAILY_CALL_LIMIT); retryable by a user later. */
+  'llm_daily_limit',
   'llm_auth',
   'llm_bad_request',
   'llm_refusal',

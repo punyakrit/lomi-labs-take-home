@@ -42,3 +42,4 @@ export {
 } from './runs.ts';
 export { reviewValue, type ReviewInput, type ReviewResult } from './reviews.ts';
 export { seedFixtures, type SeedResult } from './seed-fixtures.ts';
+export { modelCallsToday, reserveModelCall } from './usage.ts';

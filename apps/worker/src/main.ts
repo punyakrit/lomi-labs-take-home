@@ -56,6 +56,7 @@ const worker = createExtractionWorker({
     leaseMs: config.RUN_LEASE_MS,
     heartbeatMs: config.RUN_HEARTBEAT_MS,
     backoff: { baseMs: config.RETRY_BACKOFF_BASE_MS, maxMs: config.RETRY_BACKOFF_MAX_MS },
+    dailyCallLimit: config.LLM_DAILY_CALL_LIMIT,
     logger,
   },
 });

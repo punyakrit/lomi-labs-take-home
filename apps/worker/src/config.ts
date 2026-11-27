@@ -41,6 +41,13 @@ const envSchema = z.object({
   ANTHROPIC_MAX_RETRIES: z.coerce.number().int().min(0).max(5).default(1),
   LLM_TIMEOUT_MS: z.coerce.number().int().min(1_000).default(90_000),
   FAKE_LLM_LATENCY_MS: z.coerce.number().int().min(0).default(0),
+  /**
+   * Model calls allowed per UTC day across all workers (a public demo's cost cap). A run that
+   * would exceed it fails visibly with llm_daily_limit. Unset or 0: no cap.
+   */
+  LLM_DAILY_CALL_LIMIT: optional(z.coerce.number().int().min(0)).transform((value) =>
+    value === undefined || value === 0 ? null : value,
+  ),
 });
 
 export type WorkerConfig = z.infer<typeof envSchema>;

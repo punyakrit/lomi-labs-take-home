@@ -37,6 +37,7 @@ const deps = (model: ExtractionModel = createFakeModel()): RunProcessorDeps => (
   leaseMs: 30_000,
   heartbeatMs: 60_000,
   backoff: { baseMs: 1_000, maxMs: 60_000 },
+  dailyCallLimit: null,
   logger: silent,
 });
 
