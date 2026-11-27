@@ -38,6 +38,8 @@ pnpm --filter @lomi/db generate        # regenerate the Prisma client (turbo run
 pnpm --filter @lomi/db migrate:dev     # create a migration after a schema change (needs DATABASE_URL)
 pnpm --filter @lomi/db seed            # seed version 1 of each fixture (idempotent; Postgres only)
 docker compose up --build    # postgres, redis, migrate + seed, api :3001, worker, web :3000
+pnpm chaos                   # chaos scenarios on a separate stack with the fake LLM (Docker)
+pnpm --filter @lomi/worker eval:models   # opt-in model comparison; real API, costs money
 ```
 
 Run a single package: `pnpm --filter @lomi/core test`. Configuration comes from the environment; copy `.env.example` to `.env` for local runs.
