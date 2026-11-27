@@ -108,7 +108,9 @@ services:
       DATABASE_URL: *database-url
       REDIS_URL: redis://redis:6379
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Default model and effort: docs/adr/0016. The key is read from .env and never logged.
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+      ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT:-low}
     depends_on:
       postgres:
         condition: service_healthy

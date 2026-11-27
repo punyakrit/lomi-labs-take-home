@@ -1,0 +1,16 @@
+# Overlay for tests and chaos runs ONLY: replaces the real model with the deterministic fake
+# (golden answers for the fixtures, configurable latency). Never used by `docker compose up`.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.fake-llm.yml up --build --wait
+#
+# Shorter leases and reconcile intervals make crash recovery quick enough to observe.
+services:
+  worker:
+    environment:
+      LLM_PROVIDER: fake
+      FAKE_LLM_LATENCY_MS: ${FAKE_LLM_LATENCY_MS:-3000}
+      RUN_LEASE_MS: ${RUN_LEASE_MS:-8000}
+      RUN_HEARTBEAT_MS: ${RUN_HEARTBEAT_MS:-2000}
+      RECONCILE_INTERVAL_MS: ${RECONCILE_INTERVAL_MS:-2000}
+      RETRY_BACKOFF_BASE_MS: ${RETRY_BACKOFF_BASE_MS:-1000}
+      SHUTDOWN_GRACE_MS: ${SHUTDOWN_GRACE_MS:-1000}
