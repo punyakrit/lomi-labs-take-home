@@ -117,13 +117,23 @@ export async function processRun(
       values,
       call,
     });
-    if (outcome === 'fenced') {
+    if (outcome.kind === 'fenced') {
       const reason = await recordFencedAttempt(db, { runId, attemptId, call });
       log.warn({ reason }, 'result discarded: the run moved on during extraction');
       return { kind: 'discarded', reason };
     }
     const gaps = values.filter((value) => value.kind === 'gap').length;
-    log.info({ fields: values.length, gaps, latencyMs: call.latencyMs }, 'run extracted');
+    log.info(
+      {
+        fields: values.length,
+        gaps,
+        latencyMs: call.latencyMs,
+        baselineVersion: outcome.baselineVersionNumber,
+        comparisons: outcome.comparisons,
+        carriedOver: outcome.carriedOver,
+      },
+      'run extracted',
+    );
     return { kind: 'extracted' };
   } catch (error) {
     if (lease.signal.aborted) {

@@ -259,8 +259,8 @@ describe('queries', () => {
         quoteOccurrences: 1,
       },
     });
-    await db.review.create({
-      data: { valueId: v1Value.id, action: 'approve', origin: 'reviewer' },
+    const approval = await db.review.create({
+      data: { valueId: v1Value.id, action: 'approve', origin: 'reviewer', basedOnSequence: 0n },
     });
     await db.review.create({
       data: {
@@ -269,6 +269,7 @@ describe('queries', () => {
         origin: 'reviewer',
         correctedValue: 'INV-2',
         note: 'typo',
+        basedOnSequence: approval.sequence,
       },
     });
     const second = await addVersion(db, invoice.documentId, file('i2'));

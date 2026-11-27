@@ -8,14 +8,18 @@ export {
 } from './documents.ts';
 export {
   getDocument,
+  getProgress,
+  getValue,
   getVersion,
   listDocuments,
   type DocumentDetailRecord,
   type DocumentHeaderRecord,
   type DocumentListItemRecord,
   type PreviousValueRecord,
+  type ProgressRecord,
   type ReviewRecord,
   type RunRecord,
+  type ValueDetailRecord,
   type ValueRecord,
   type VersionDetailRecord,
   type VersionSummaryRecord,
@@ -33,6 +37,8 @@ export {
   requeueRun,
   retryRun,
   type ClaimResult,
+  type CommitResult,
   type RetryResult,
 } from './runs.ts';
+export { reviewValue, type ReviewInput, type ReviewResult } from './reviews.ts';
 export { seedFixtures, type SeedResult } from './seed-fixtures.ts';

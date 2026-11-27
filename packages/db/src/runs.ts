@@ -1,7 +1,9 @@
 import type { DocumentType, FailureCode, ModelCallRecord, ValidatedField } from '@lomi/core';
 
+import { insertValuesWithCarryOver, type CarryOverSummary } from './carry-over.ts';
 import type { PrismaClient } from './client.ts';
 import { Prisma, type RunStatus } from './generated/prisma/client.ts';
+import { toJson } from './stored-values.ts';
 
 /**
  * Run lifecycle writes for the worker (DESIGN section 4, ADR 0005). A claim takes the run's row
@@ -153,40 +155,13 @@ function callData(call: ModelCallRecord | null): Prisma.ExtractionAttemptUpdateI
   };
 }
 
-function toJson(value: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNull {
-  return value === null || value === undefined
-    ? Prisma.JsonNull
-    : (JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue);
-}
-
-function valueRow(runId: string, versionId: string, field: ValidatedField) {
-  const common = { runId, versionId, fieldKey: field.fieldKey, fieldType: field.fieldType };
-  if (field.kind === 'found') {
-    return {
-      ...common,
-      value: toJson(field.value),
-      raw: field.raw,
-      quote: field.quote,
-      quoteStart: field.quoteStart,
-      quoteEnd: field.quoteEnd,
-      quoteOccurrences: field.quoteOccurrences,
-      comparison: 'new' as const,
-    };
-  }
-  return {
-    ...common,
-    value: Prisma.DbNull,
-    gapReason: field.reason,
-    gapDetail: field.detail,
-    rejectedQuote: field.rejectedQuote,
-    rejectedRaw: field.rejectedRaw,
-    comparison: 'new' as const,
-  };
-}
+export type CommitResult =
+  ({ readonly kind: 'committed' } & CarryOverSummary) | { readonly kind: 'fenced' };
 
 /**
- * Commits an extraction: the fenced status change, every value and the attempt log in one
- * transaction (ADR 0005). Values are stored with comparison `new`; carry-over arrives in Step 3.
+ * Commits an extraction in one transaction (ADR 0005): the fenced status change, every value with
+ * its comparison against the baseline version, the reviews that carry over (ADR 0008) and the
+ * attempt log. A fenced-out attempt writes nothing.
  */
 export async function commitExtraction(
   db: PrismaClient,
@@ -197,21 +172,19 @@ export async function commitExtraction(
     values: readonly ValidatedField[];
     call: ModelCallRecord;
   },
-): Promise<'committed' | 'fenced'> {
+): Promise<CommitResult> {
   return db.$transaction(async (tx) => {
     const held = await fencedUpdate(tx, input.runId, input.attemptId, {
       status: 'extracted',
       finishedAt: new Date(),
     });
-    if (!held) return 'fenced';
-    await tx.extractedValue.createMany({
-      data: input.values.map((field) => valueRow(input.runId, input.versionId, field)),
-    });
+    if (!held) return { kind: 'fenced' };
+    const summary = await insertValuesWithCarryOver(tx, input);
     await tx.extractionAttempt.update({
       where: { id: input.attemptId },
       data: { outcome: 'succeeded', finishedAt: new Date(), ...callData(input.call) },
     });
-    return 'committed';
+    return { kind: 'committed', ...summary };
   });
 }
 

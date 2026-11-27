@@ -3,7 +3,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+import { validateExtraction, type ModelCallRecord, type ModelFieldOutput } from '@lomi/core';
+
 import { createPrismaClient, type PrismaClient } from './client.ts';
+import { claimRun, commitExtraction, recordParsedText, type CommitResult } from './runs.ts';
 
 /**
  * Helpers for integration tests in this and other packages. Each package uses its own database
@@ -52,4 +55,41 @@ export async function truncateAll(client: PrismaClient): Promise<void> {
   await client.$executeRawUnsafe(
     'TRUNCATE TABLE review, extracted_value, extraction_attempt, extraction_run, version_file, document_version, document RESTART IDENTITY CASCADE',
   );
+}
+
+const TEST_CALL: ModelCallRecord = {
+  model: 'test',
+  prompt: { version: 'test' },
+  rawResponse: { test: true },
+  stopReason: 'end_turn',
+  requestId: null,
+  inputTokens: 0,
+  outputTokens: 0,
+  usage: null,
+  latencyMs: 0,
+};
+
+/**
+ * Runs a queued run through the worker's database path without a worker: claim, record the
+ * parsed text, validate the given model outputs against it and commit (carry-over included).
+ */
+export async function extractForTest(
+  db: PrismaClient,
+  runId: string,
+  input: { text: string; outputs: Readonly<Record<string, ModelFieldOutput>> },
+): Promise<CommitResult> {
+  const claim = await claimRun(db, runId, { workerId: 'test-worker', leaseMs: 60_000 });
+  if (claim.kind !== 'claimed') throw new Error(`Run ${runId} could not be claimed: ${claim.kind}`);
+  const text = await recordParsedText(db, claim.versionId, {
+    text: input.text,
+    parser: 'test',
+    pageCount: 1,
+  });
+  return commitExtraction(db, {
+    runId,
+    attemptId: claim.attemptId,
+    versionId: claim.versionId,
+    values: validateExtraction(claim.documentType, input.outputs, text),
+    call: TEST_CALL,
+  });
 }

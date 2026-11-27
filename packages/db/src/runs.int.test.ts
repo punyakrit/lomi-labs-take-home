@@ -74,6 +74,17 @@ async function newRun() {
   });
 }
 
+/** A new run whose version has parsed text, as it does by the time a worker commits. */
+async function parsedRun() {
+  const created = await newRun();
+  await recordParsedText(db, created.versionId, {
+    text: 'Invoice Number: INV-1',
+    parser: 'test',
+    pageCount: 1,
+  });
+  return created;
+}
+
 async function claimed(runId: string, workerId = 'worker-a') {
   const result = await claimRun(db, runId, { ...lease, workerId });
   if (result.kind !== 'claimed') throw new Error(`expected a claim, got ${result.kind}`);
@@ -166,7 +177,7 @@ describe('claimRun', () => {
 
 describe('fencing (ADR 0005)', () => {
   it('renews the lease only for the attempt that holds it', async () => {
-    const { runId } = await newRun();
+    const { runId } = await parsedRun();
     const first = await claimed(runId, 'worker-a');
     await expect(renewLease(db, runId, first.attemptId, 30_000)).resolves.toBe(true);
     await expireLease(runId);
@@ -175,11 +186,16 @@ describe('fencing (ADR 0005)', () => {
   });
 
   it('commits values, the final status and the attempt log together', async () => {
-    const { runId, versionId } = await newRun();
+    const { runId, versionId } = await parsedRun();
     const claim = await claimed(runId);
     await expect(
       commitExtraction(db, { runId, attemptId: claim.attemptId, versionId, values, call }),
-    ).resolves.toBe('committed');
+    ).resolves.toEqual({
+      kind: 'committed',
+      baselineVersionNumber: null,
+      carriedOver: 0,
+      comparisons: { new: 2, unchanged: 0, changed: 0, not_comparable: 0 },
+    });
     await expect(
       db.extractionRun.findUniqueOrThrow({ where: { id: runId } }),
     ).resolves.toMatchObject({
@@ -212,28 +228,28 @@ describe('fencing (ADR 0005)', () => {
   });
 
   it('rejects a commit from a stale attempt and writes no values', async () => {
-    const { runId, versionId } = await newRun();
+    const { runId, versionId } = await parsedRun();
     const stale = await claimed(runId, 'worker-a');
     await expireLease(runId);
     const current = await claimed(runId, 'worker-b');
 
     await expect(
       commitExtraction(db, { runId, attemptId: stale.attemptId, versionId, values, call }),
-    ).resolves.toBe('fenced');
+    ).resolves.toEqual({ kind: 'fenced' });
     expect(await db.extractedValue.count()).toBe(0);
     await expect(
       commitExtraction(db, { runId, attemptId: current.attemptId, versionId, values, call }),
-    ).resolves.toBe('committed');
+    ).resolves.toMatchObject({ kind: 'committed' });
   });
 
   it('rejects a commit after the run was superseded and records why', async () => {
-    const { runId, versionId, documentId } = await newRun();
+    const { runId, versionId, documentId } = await parsedRun();
     const claim = await claimed(runId);
     await addVersion(db, documentId, { fileName: 'v2.pdf', bytes: pdf('v2') });
 
     await expect(
       commitExtraction(db, { runId, attemptId: claim.attemptId, versionId, values, call }),
-    ).resolves.toBe('fenced');
+    ).resolves.toEqual({ kind: 'fenced' });
     await expect(
       recordFencedAttempt(db, { runId, attemptId: claim.attemptId, call }),
     ).resolves.toBe('superseded');

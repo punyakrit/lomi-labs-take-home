@@ -7,7 +7,7 @@ import {
 } from '@lomi/core';
 
 import type { PrismaClient } from './client.ts';
-import type { Prisma } from './generated/prisma/client.ts';
+import type { Prisma, RunStatus } from './generated/prisma/client.ts';
 
 /**
  * Read models for the API. Plain objects shaped for the HTTP contracts; the API maps them to DTOs.
@@ -65,6 +65,7 @@ const latestRun = {
 
 const reviewSelect = {
   id: true,
+  sequence: true,
   action: true,
   correctedValue: true,
   note: true,
@@ -148,6 +149,23 @@ export interface VersionDetailRecord extends VersionSummaryRecord {
   readonly values: readonly ValueRecord[];
 }
 
+/** One value with the version it belongs to (the review endpoint's response). */
+export interface ValueDetailRecord extends ValueRecord {
+  readonly documentId: string;
+  readonly versionNumber: number;
+  readonly isCurrent: boolean;
+}
+
+/** Review progress of a document's current version (DESIGN section 6). */
+export interface ProgressRecord {
+  readonly documentId: string;
+  readonly versionNumber: number;
+  /** Status of the current version's latest run. */
+  readonly runStatus: RunStatus | null;
+  /** Counts over the version's values; all zero until it is extracted. */
+  readonly progress: Progress;
+}
+
 export interface DocumentHeaderRecord {
   readonly id: string;
   readonly externalRef: string | null;
@@ -196,6 +214,65 @@ export function getVersion(
   number: number,
 ): Promise<VersionDetailRecord | null> {
   return snapshot(db, (tx) => readVersion(tx, documentId, number));
+}
+
+/** One value by id, with its latest review and previous value, or null. */
+export function getValue(db: PrismaClient, valueId: string): Promise<ValueDetailRecord | null> {
+  return snapshot(db, async (tx) => {
+    const row = await tx.extractedValue.findUnique({
+      where: { id: valueId },
+      select: {
+        ...valueSelect,
+        version: {
+          select: {
+            number: true,
+            documentId: true,
+            document: { select: { latestVersionNumber: true } },
+          },
+        },
+      },
+    });
+    if (row === null) return null;
+    const { version, ...value } = row;
+    return {
+      ...toValueRecord(value),
+      documentId: version.documentId,
+      versionNumber: version.number,
+      isCurrent: version.number === version.document.latestVersionNumber,
+    };
+  });
+}
+
+/** Pending, approved, corrected and carried-over counts for the current version, or null. */
+export function getProgress(db: PrismaClient, documentId: string): Promise<ProgressRecord | null> {
+  return snapshot(db, async (tx) => {
+    const document = await tx.document.findUnique({
+      where: { id: documentId },
+      select: {
+        versions: {
+          orderBy: { number: 'desc' },
+          take: 1,
+          select: {
+            number: true,
+            runs: { ...latestRun, select: { status: true } },
+            values: {
+              select: { reviews: { ...latestReview, select: { action: true, origin: true } } },
+            },
+          },
+        },
+      },
+    });
+    const version = document?.versions[0];
+    if (version === undefined) return null;
+    return {
+      documentId,
+      versionNumber: version.number,
+      runStatus: version.runs[0]?.status ?? null,
+      progress: summariseProgress(
+        version.values.map((value) => reviewState(value.reviews[0] ?? null)),
+      ),
+    };
+  });
 }
 
 async function readDocumentList(db: Reader): Promise<DocumentListItemRecord[]> {

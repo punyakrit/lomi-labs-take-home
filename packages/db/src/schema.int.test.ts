@@ -170,8 +170,54 @@ describe('CHECK constraints', () => {
       },
     });
     await expect(
-      db.review.create({ data: { valueId: value.id, action: 'correct', origin: 'reviewer' } }),
+      db.review.create({
+        data: { valueId: value.id, action: 'correct', origin: 'reviewer', basedOnSequence: 0n },
+      }),
     ).rejects.toThrow(/review_correction_has_value_check/u);
+  });
+
+  it('reject a review based on a later or negative sequence (ADR 0017)', async () => {
+    const { versionId, runId } = await newVersion();
+    const value = await db.extractedValue.create({
+      data: {
+        versionId,
+        runId,
+        fieldKey: 'a',
+        fieldType: 'string',
+        comparison: 'new',
+        gapReason: 'not_found',
+      },
+    });
+    for (const basedOnSequence of [-1n, 1_000n]) {
+      await expect(
+        rejectionText(
+          db.review.create({
+            data: { valueId: value.id, action: 'approve', origin: 'reviewer', basedOnSequence },
+          }),
+        ),
+      ).resolves.toMatch(/review_based_on_earlier_sequence_check/u);
+    }
+  });
+});
+
+describe('optimistic concurrency index on review (ADR 0017)', () => {
+  it('rejects two reviews of one value based on the same state', async () => {
+    const { versionId, runId } = await newVersion();
+    const value = await db.extractedValue.create({
+      data: {
+        versionId,
+        runId,
+        fieldKey: 'a',
+        fieldType: 'string',
+        comparison: 'new',
+        gapReason: 'not_found',
+      },
+    });
+    const review = { valueId: value.id, action: 'approve', origin: 'reviewer' } as const;
+    await db.review.create({ data: { ...review, basedOnSequence: 0n } });
+    await expect(
+      rejectionText(db.review.create({ data: { ...review, basedOnSequence: 0n } })),
+    ).resolves.toMatch(/P2002|Unique constraint/u);
   });
 });
 
@@ -189,7 +235,7 @@ describe('append-only triggers (ADR 0007, ADR 0010)', () => {
       },
     });
     const review = await db.review.create({
-      data: { valueId: value.id, action: 'approve', origin: 'reviewer' },
+      data: { valueId: value.id, action: 'approve', origin: 'reviewer', basedOnSequence: 0n },
     });
     await expect(
       rejectionText(

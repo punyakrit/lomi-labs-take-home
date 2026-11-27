@@ -264,12 +264,17 @@ model Review {
   note                String?
   origin              ReviewOrigin
   carriedFromReviewId String?      @map("carried_from_review_id") @db.Uuid
+  /// Optimistic concurrency (ADR 0017): the sequence of the value's effective review this one was
+  /// written against, or 0 when the value had none. Unique per value, so two reviews can never be
+  /// based on the same state: a stale write fails even if the code check were missed.
+  basedOnSequence     BigInt       @map("based_on_sequence")
   createdAt           DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
 
   value       ExtractedValue @relation(fields: [valueId], references: [id], onDelete: Restrict)
   carriedFrom Review?        @relation("ReviewCarryOver", fields: [carriedFromReviewId], references: [id], onDelete: Restrict)
   carriedTo   Review[]       @relation("ReviewCarryOver")
 
+  @@unique([valueId, basedOnSequence], map: "review_one_per_based_on_sequence")
   @@index([valueId, sequence(sort: Desc)])
   @@map("review")
 }
