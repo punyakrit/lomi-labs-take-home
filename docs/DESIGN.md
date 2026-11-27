@@ -139,6 +139,7 @@ erDiagram
   }
   REVIEW {
     uuid id PK
+    bigint sequence UK "insertion order; defines the latest review"
     uuid value_id FK
     enum action "approve | correct"
     jsonb corrected_value
@@ -154,20 +155,23 @@ Why it is shaped this way:
 - **Run is the unit of work and the outbox record.** A run row with `status = queued` is the durable intent to extract. Redis holds only a copy of that intent ([ADR 0004](adr/0004-run-row-is-the-outbox-reconciler-re-enqueues.md)). A user retry creates a new run, so failed runs stay as history.
 - **Attempt is the unit of execution.** Each claim of a run creates an attempt row whose id is the fencing token. Prompt, raw response, model, usage and outcome are stored per attempt, so a crash mid-call or a malformed first response is still visible ([ADR 0011](adr/0011-llm-structured-output-and-attempt-log.md)).
 - **Values belong to a version**, unique per `(version_id, field_key)`, written once by the run that succeeds. They are never updated.
-- **Reviews live beside values and are append-only.** The latest review is the effective one. A carried-over review is a new row with `origin = carried_over` and a pointer to the review it copies, so provenance is a chain of rows rather than a flag ([ADR 0007](adr/0007-reviews-are-append-only-records-beside-values.md)).
+- **Reviews live beside values and are append-only.** The latest review, by `review.sequence` (insertion order, never a timestamp, which can tie), is the effective one. A carried-over review is a new row with `origin = carried_over` and a pointer to the review it copies, so provenance is a chain of rows rather than a flag ([ADR 0007](adr/0007-reviews-are-append-only-records-beside-values.md)).
 - **The original PDF is in Postgres** (`bytea`, in its own table so listing versions never reads blobs). At this scale it keeps one system of record and one backup; section 11 moves it to object storage.
 
-Database-enforced invariants (not just application checks):
+Database-enforced invariants (not just application checks, [ADR 0015](adr/0015-database-enforced-invariants.md)):
 
-| Invariant                              | Enforcement                                                                                  |
-| -------------------------------------- | -------------------------------------------------------------------------------------------- |
-| At most one active run per version     | partial unique index on `extraction_run(version_id) WHERE status IN ('queued','extracting')` |
-| At most one successful run per version | partial unique index on `extraction_run(version_id) WHERE status = 'extracted'`              |
-| One value per field per version        | unique `(version_id, field_key)`                                                             |
-| Version numbers are dense and unique   | unique `(document_id, number)`; number comes from an atomic increment on the document row    |
-| A stale worker cannot commit           | every write by a worker matches `current_attempt_id` and `status = 'extracting'`             |
+| Invariant                                                                                                     | Enforcement                                                                                                |
+| ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| At most one active run per version                                                                            | partial unique index on `extraction_run(version_id)` where status is `queued` or `extracting`              |
+| At most one successful run per version                                                                        | partial unique index on `extraction_run(version_id)` where status is `extracted`                           |
+| One value per field per version                                                                               | unique `(version_id, field_key)`                                                                           |
+| Version numbers are dense and unique                                                                          | unique `(document_id, number)`; number comes from an atomic increment on the document row                  |
+| A stale worker cannot commit                                                                                  | every write by a worker matches `current_attempt_id` and `status = 'extracting'`                           |
+| A value is either found with raw, quote and offsets, or a gap with a reason                                   | CHECK constraints on `extracted_value`                                                                     |
+| Runs are internally consistent                                                                                | CHECK: extracting has a lease, failed has a reason, terminal has `finished_at`, attempts within the budget |
+| Values, reviews and PDF bytes never change; a version's identity never changes; `parsed_text` is written once | triggers rejecting `UPDATE`/`DELETE`                                                                       |
 
-Prisma's schema language cannot express partial indexes, so they are added in hand-edited migration SQL and covered by an integration test that fails if a later migration drops them.
+The partial indexes are declared in `schema.prisma` (Prisma's `partialIndexes` preview), in Postgres's canonical predicate form; CHECK constraints and triggers are hand-written in the migration. Integration tests assert each of them and fail if the migrations and the schema ever drift apart.
 
 ## 4. Extraction run state machine
 
@@ -225,7 +229,7 @@ sequenceDiagram
 
 Rules that keep the two stores consistent:
 
-1. **Postgres commits first, then Redis.** The API commits the run, then adds the job. If the add fails (Redis down, timeout), the upload still succeeds; the reconciler adds the job later. The producer connection disables the ioredis offline queue so a Redis outage fails fast instead of hanging the request (BullMQ production guidance).
+1. **Postgres commits first, then Redis.** The API commits the run, then adds the job. If the add fails (Redis down, timeout), the upload still succeeds; the reconciler adds the job later. The producer connection disables the ioredis offline queue, and the dispatcher defers at once when the connection is not ready, so a Redis outage never slows an upload; a connected `add` is bounded by a 1 s timeout. (BullMQ's `skipWaitingForReady` must stay off with the offline queue disabled: its start-up `INFO` would fail and the failed initialisation is cached, which an integration test caught.)
 2. **The reconciler is the guarantee; the API's enqueue is only the fast path.** On worker start and every 10 s it finds runs that are `queued`, or `extracting` with an expired lease, and re-adds them with `jobId = runId`. BullMQ ignores a job id that already exists, so re-adding is safe. It runs in-process on a timer, not as a BullMQ job scheduler, because a scheduler would be deleted by the same `FLUSHALL` it is meant to recover from.
 3. **Finished jobs are removed from Redis** (`removeOnComplete` and `removeOnFail` set to remove immediately). Postgres keeps the history. If a finished job stayed in Redis, its id would block the reconciler from re-adding a run that still needs work.
 4. **Postgres decides whether work happens.** A job is only a hint. The worker claims the run with a guarded `UPDATE`; duplicate, stale or late jobs find nothing to claim and complete as no-ops.
@@ -235,19 +239,19 @@ Rules that keep the two stores consistent:
 
 ## 6. API contract
 
-JSON over HTTP. Request bodies and responses are defined as zod schemas in `packages/contracts` and validated at the API boundary; the web app parses responses with the same schemas. Errors use RFC 9457 problem details (`application/problem+json`) with a stable `code`.
+JSON over HTTP. Request bodies and responses are defined as zod schemas in `packages/contracts`; the API validates input with them and validates every response before sending it (a mismatch is a 500, never a client error). The web app parses responses with the same schemas. Errors use RFC 9457 problem details (`application/problem+json`) with a stable `code`: `VALIDATION_FAILED`, `NOT_FOUND`, `UNSUPPORTED_MEDIA_TYPE`, `NOT_A_PDF`, `PAYLOAD_TOO_LARGE`, `INTERNAL_ERROR` (Step 3 adds `VERSION_NOT_CURRENT` and `RUN_NOT_RETRYABLE`). Each read endpoint runs its queries in one `REPEATABLE READ` transaction, so a concurrent upload can never produce a half-updated view.
 
-| Method and path                       | Purpose                                                                                                              | Success                             | Notable errors                                                                             |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------ |
-| `POST /documents`                     | Multipart: `type`, optional `title`, `file`. Creates document, version 1 and a queued run.                           | `201` + document detail, `Location` | `400` invalid type, `413` too large (10 MB default), `415` not a PDF (magic bytes checked) |
-| `POST /documents/:id/versions`        | Multipart: `file`. Creates version N+1 and a queued run; supersedes active runs of older versions.                   | `201` + document detail             | `404`, `413`, `415`                                                                        |
-| `GET /documents`                      | List: title, type, status, current version number, progress.                                                         | `200`                               |                                                                                            |
-| `GET /documents/:id`                  | Current version, status, run info (attempt, failure reason), version history, values once extracted.                 | `200`                               | `404`                                                                                      |
-| `GET /documents/:id/versions/:number` | Any version, read-only, including `text` (parsed text) for highlighting.                                             | `200`                               | `404`                                                                                      |
-| `GET /documents/:id/progress`         | `{ versionNumber, status, pending, approved, corrected, carriedOver, total }` for the current version.               | `200`                               | `404`                                                                                      |
-| `POST /values/:id/review`             | `{ action: "approve", note? }` or `{ action: "correct", value, note? }`. Appends a review.                           | `201` + updated value               | `400` value fails type validation, `404`, `409 VERSION_NOT_CURRENT`                        |
-| `POST /documents/:id/retry`           | New run for the current version when its latest run is `failed`.                                                     | `202` + run                         | `409 RUN_NOT_RETRYABLE`                                                                    |
-| `GET /healthz`, `GET /readyz`         | Liveness; readiness checks Postgres. Redis is reported but does not fail readiness, because uploads work without it. | `200`                               | `503`                                                                                      |
+| Method and path                       | Purpose                                                                                                                              | Success                             | Notable errors                                                                                                                       |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /documents`                     | Multipart, fields in any order: `type`, optional `title` (default: file name), `file`. Creates document, version 1 and a queued run. | `201` + document detail, `Location` | `400` invalid or missing field, `413` too large (10 MiB default), `415` not multipart or not a PDF (`%PDF-` in the first 1024 bytes) |
+| `POST /documents/:id/versions`        | Multipart: `file`. Creates version N+1 and a queued run; supersedes active runs of older versions.                                   | `201` + document detail             | `404`, `413`, `415`                                                                                                                  |
+| `GET /documents`                      | List: title, type, status, current version number, progress.                                                                         | `200`                               |                                                                                                                                      |
+| `GET /documents/:id`                  | Current version (without its text), status, run info (attempts, failure, last error), version history, values once extracted.        | `200`                               | `400` malformed id, `404`                                                                                                            |
+| `GET /documents/:id/versions/:number` | Any version, read-only, including `text` (parsed text) for highlighting.                                                             | `200`                               | `404`                                                                                                                                |
+| `GET /documents/:id/progress`         | `{ versionNumber, status, pending, approved, corrected, carriedOver, total }` for the current version.                               | `200`                               | `404`                                                                                                                                |
+| `POST /values/:id/review`             | `{ action: "approve", note? }` or `{ action: "correct", value, note? }`. Appends a review.                                           | `201` + updated value               | `400` value fails type validation, `404`, `409 VERSION_NOT_CURRENT`                                                                  |
+| `POST /documents/:id/retry`           | New run for the current version when its latest run is `failed`.                                                                     | `202` + run                         | `409 RUN_NOT_RETRYABLE`                                                                                                              |
+| `GET /healthz`, `GET /readyz`         | Liveness; readiness checks Postgres. Redis is reported but does not fail readiness, because uploads work without it.                 | `200`                               | `503`                                                                                                                                |
 
 A value in responses:
 
@@ -258,18 +262,20 @@ A value in responses:
   "type": "money",
   "label": "Total amount",
   "status": "found", // or "gap"
-  "value": { "amount": "5230.29", "currency": "USD" },
-  "raw": "$5,230.29",
-  "evidence": { "quote": "Total Due: $5,230.29", "start": 812, "end": 832 },
-  "gap": null, // { "reason": "quote_not_in_text", "detail": "…" }
+  "value": { "amount": "6126.45", "currency": "USD" },
+  "effectiveValue": { "amount": "6126.45", "currency": "USD" }, // the correction, if any
+  "raw": "$6,126.45",
+  "evidence": { "quote": "Total Due: $6,126.45", "start": 675, "end": 695, "occurrences": 1 },
+  "gap": null, // { "reason": "quote_not_in_text", "detail": "…", "rejectedQuote": "…", "rejectedRaw": "…" }
   "review": { "state": "pending", "current": null }, // approved | corrected | carried_over
   "comparison": "changed", // new | unchanged | changed | not_comparable
   "previous": {
     "versionNumber": 1,
-    "value": { "amount": "4815.00", "currency": "USD" },
-    "raw": "…",
-    "quote": "…",
-    "review": { "action": "approve" },
+    "value": { "amount": "5230.29", "currency": "USD" },
+    "raw": "$5,230.29",
+    "quote": "Total Due: $5,230.29",
+    "gapReason": null,
+    "review": { "action": "approve", "origin": "reviewer" /* … */ },
   },
 }
 ```
@@ -384,3 +390,10 @@ The initial plan (eleven decisions in the Step 0 brief) is kept with these chang
 7. Prompt and response are logged per attempt rather than per run ([ADR 0011](adr/0011-llm-structured-output-and-attempt-log.md)).
 8. Carry-over compares extracted values, not corrected ones; gaps never carry over ([ADR 0008](adr/0008-carry-over-rule.md)).
 9. Toolchain pins differ from "latest" where the latest breaks something we verified: Node 24 LTS (Prisma does not list 26 yet), pnpm 10 (not 12), TypeScript 6 (not 7) ([ADR 0002](adr/0002-toolchain-and-version-pins.md)).
+
+Changes made while implementing Step 1:
+
+10. The partial unique indexes are declared in `schema.prisma` (Prisma 7 `partialIndexes` preview) rather than hand-written, because Prisma reports an index missing from the schema as one to drop; CHECK constraints and append-only triggers are new and hand-written ([ADR 0015](adr/0015-database-enforced-invariants.md)).
+11. "Latest review" is defined by a database sequence, not a timestamp.
+12. Read models run in a `REPEATABLE READ` snapshot; a concurrent-upload test showed inconsistent reads without it.
+13. The enqueue fast path defers immediately when Redis is not connected instead of waiting for its timeout.

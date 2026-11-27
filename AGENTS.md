@@ -31,11 +31,13 @@ pnpm build                   # turbo run build
 pnpm lint                    # turbo run lint (type-aware ESLint)
 pnpm typecheck               # turbo run typecheck
 pnpm test                    # turbo run test (unit tests)
+pnpm test:integration        # real Postgres and Redis: run `docker compose up -d postgres redis` first
 pnpm format                  # prettier --write .
 pnpm check                   # format:check + lint + typecheck + test + build: run before every commit
 pnpm --filter @lomi/db generate        # regenerate the Prisma client (turbo runs it before build)
 pnpm --filter @lomi/db migrate:dev     # create a migration after a schema change (needs DATABASE_URL)
-docker compose up --build    # postgres, redis, migrate (+ seed from Step 1), api :3001, worker, web :3000
+pnpm --filter @lomi/db seed            # seed version 1 of each fixture (idempotent; Postgres only)
+docker compose up --build    # postgres, redis, migrate + seed, api :3001, worker, web :3000
 ```
 
 Run a single package: `pnpm --filter @lomi/core test`. Configuration comes from the environment; copy `.env.example` to `.env` for local runs.
@@ -45,19 +47,21 @@ Run a single package: `pnpm --filter @lomi/core test`. Configuration comes from 
 1. Postgres is the system of record. Redis holds only `{ runId }` jobs with `jobId = runId`, and losing all of Redis must lose nothing.
 2. An upload is one Postgres transaction and never waits for parsing or the LLM.
 3. A run is claimed with a guarded update; every later worker write matches `current_attempt_id` (fencing). No transaction is held open across network I/O.
-4. A version has at most one active run, at most one extracted run, and one value per field. Enforced by database constraints, not only code.
+4. A version has at most one active run, at most one extracted run, and one value per field. Enforced by database constraints, not only code (ADR 0015).
 5. Every found value has a quote that occurs in its own version's `parsed_text` (whitespace normalisation only) and a `raw` that occurs in the quote. Anything else is a gap with a reason. Never guess.
-6. `parsed_text` is written once per version and never changed. Evidence offsets point into it.
-7. Extracted values are never updated or deleted. Reviews are append-only rows beside them.
+6. `parsed_text` is written once per version and never changed. Evidence offsets point into it. A trigger enforces it.
+7. Extracted values are never updated or deleted. Reviews are append-only rows beside them; the latest by `review.sequence` is effective. Triggers enforce both.
 8. Carry-over requires equal canonical extracted values and the previous quote present in the new text. Gaps never carry over.
 9. Uploading a new version supersedes active runs of older versions in the same transaction.
 10. The retry budget lives in Postgres. Retries are bounded and backed off.
 11. `web` talks to the API only, never to the database or domain packages.
-12. Every schema change ships as a Prisma migration. Never edit an applied migration.
+12. Every schema change ships as a Prisma migration. Never edit an applied migration. The migrations-vs-schema drift test must stay green.
+13. Read models run in one `REPEATABLE READ` transaction, so a response never mixes two states.
+14. Enqueueing after commit is best effort and never fails or slows a request; the reconciler guarantees delivery.
 
 ## Coding conventions
 
-- TypeScript strict, ESM, `NodeNext` resolution in Node packages (relative imports end in `.js`). No `any`; no non-null assertions without a comment explaining why.
+- TypeScript strict, ESM, `NodeNext` resolution in Node packages. Relative imports end in `.ts` (rewritten to `.js` by `tsc`; Node 24 runs the sources directly in `dev`), so only erasable syntax is allowed: no enums, namespaces or constructor parameter properties. No `any`; no non-null assertions without a comment explaining why.
 - Validate every boundary with zod: HTTP input, environment, queue payloads, LLM output, API responses in the web app.
 - No business logic in route handlers or job handlers: parse input, call a service, map the result.
 - Pure logic goes in `packages/core` with unit tests. Code that needs the database goes in `packages/db` or an app service.
@@ -70,7 +74,8 @@ Run a single package: `pnpm --filter @lomi/core test`. Configuration comes from 
 ## Testing rules
 
 - Write the failing test first for core logic and for every bug fix.
-- Unit tests sit next to the code as `*.test.ts`. Integration tests use real Postgres and Redis and a fake LLM adapter; they never call the real LLM.
+- Unit tests sit next to the code as `*.test.ts`. Integration tests are `*.int.test.ts`, use real Postgres and Redis and a fake LLM adapter, and never call the real LLM.
+- Each package's integration tests get their own database, `<TEST_DATABASE_URL>_<package>`, dropped and re-migrated at the start of every run (only names containing `_test_`), and their own BullMQ key prefix. Tests truncate between cases.
 - Failure-mode tests call the worker's processor directly to make duplicates and crashes deterministic. No sleeps to wait for timing.
 - A test that needs the network or an API key is opt-in and excluded from CI.
 
