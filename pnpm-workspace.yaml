@@ -24,3 +24,10 @@ peerDependencyRules:
     eslint-plugin-react>eslint: '10'
     eslint-plugin-import>eslint: '10'
     eslint-plugin-jsx-a11y>eslint: '10'
+
+# Security fix: @prisma/config 7.10.1 pins effect 3.20.0 (GHSA-7589-6fvf-x4pw, a ReDoS in
+# Schema.TemplateLiteral). Only Prisma's CLI config loader uses it, on our own config file, but
+# the patched release is the same major version and every Prisma command passes with it.
+# Remove once a Prisma release depends on effect >= 3.22.1.
+overrides:
+  '@prisma/config>effect': '3.22.1'
