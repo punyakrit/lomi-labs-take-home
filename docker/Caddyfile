@@ -1,0 +1,23 @@
+# TLS termination for the production overlay (docker-compose.prod.yml). Caddy obtains and
+# renews the certificate for SITE_ADDRESS automatically (DNS must point at this machine, and
+# ports 80 and 443 must be open). Everything goes to the web app; it proxies /api itself.
+
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# The API refuses uploads over 10 MiB; cut anything much larger before it crosses the network.
+	request_body {
+		max_size 12MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# Caddy ignores X-Forwarded-For from clients and sets it to the client address, which the
+	# API uses for per-IP rate limits (ADR 0020).
+	reverse_proxy web:3000
+}

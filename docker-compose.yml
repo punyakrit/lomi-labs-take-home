@@ -75,6 +75,10 @@ services:
       API_PORT: 3001
       DATABASE_URL: *database-url
       REDIS_URL: redis://redis:6379
+      # Abuse protection (docs/DEPLOY.md); 0 turns a limit off.
+      RATE_LIMIT_UPLOADS: ${RATE_LIMIT_UPLOADS:-30}
+      RATE_LIMIT_REVIEWS: ${RATE_LIMIT_REVIEWS:-300}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
     ports:
       - '${API_HOST_PORT:-3001}:3001'
     depends_on:
@@ -111,6 +115,8 @@ services:
       # Default model and effort: docs/adr/0016. The key is read from .env and never logged.
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
       ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT:-low}
+      # Model calls per UTC day; empty or 0 means no cap (docs/DEPLOY.md).
+      LLM_DAILY_CALL_LIMIT: ${LLM_DAILY_CALL_LIMIT:-}
     depends_on:
       postgres:
         condition: service_healthy

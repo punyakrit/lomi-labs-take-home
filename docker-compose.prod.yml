@@ -1,0 +1,123 @@
+# Production overlay for one small Linux VM (2 vCPU, 4 GB), used with the base file:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up --detach --build --wait
+#
+# Only Caddy listens publicly (80 and 443, automatic HTTPS) and it routes everything to the web
+# app; the API, Postgres and Redis have no host ports. Memory limits add up to about 2.3 GB,
+# leaving the rest for the OS and Docker. Logs rotate. See docs/DEPLOY.md.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '3'
+
+services:
+  postgres:
+    ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    # Sized for its 768 MB limit; the services open a few dozen connections at most.
+    command: ['postgres', '-c', 'shared_buffers=128MB', '-c', 'max_connections=50']
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+    logging: *logging
+    restart: unless-stopped
+
+  redis:
+    ports: !reset []
+    # Jobs are tiny ({ runId }); the cap keeps a runaway queue from taking the machine.
+    command:
+      - redis-server
+      - --save
+      - ''
+      - --appendonly
+      - 'no'
+      - --maxmemory-policy
+      - noeviction
+      - --maxmemory
+      - 96mb
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    logging: *logging
+    restart: unless-stopped
+
+  migrate:
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+    logging: *logging
+
+  api:
+    ports: !reset []
+    environment:
+      NODE_OPTIONS: --max-old-space-size=256
+      # Caddy overwrites X-Forwarded-For with the client address, and the API is reachable only
+      # on the private Docker network, so the private ranges are the proxies to trust (ADR 0020).
+      TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      RATE_LIMIT_UPLOADS: ${RATE_LIMIT_UPLOADS:-20}
+      RATE_LIMIT_UPLOADS_WINDOW_MS: ${RATE_LIMIT_UPLOADS_WINDOW_MS:-3600000}
+      RATE_LIMIT_REVIEWS: ${RATE_LIMIT_REVIEWS:-300}
+      RATE_LIMIT_REVIEWS_WINDOW_MS: ${RATE_LIMIT_REVIEWS_WINDOW_MS:-600000}
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-10485760}
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+    logging: *logging
+    restart: unless-stopped
+
+  worker:
+    environment:
+      NODE_OPTIONS: --max-old-space-size=384
+      # Model calls per UTC day across the system; beyond it runs fail with llm_daily_limit.
+      LLM_DAILY_CALL_LIMIT: ${LLM_DAILY_CALL_LIMIT:-300}
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    logging: *logging
+    restart: unless-stopped
+
+  web:
+    ports: !reset []
+    environment:
+      NODE_OPTIONS: --max-old-space-size=256
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+    logging: *logging
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.11.9
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS to the public domain name}
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates and ACME account: must persist, or every restart re-issues them.
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    logging: *logging
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:
