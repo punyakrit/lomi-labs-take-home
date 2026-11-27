@@ -57,11 +57,27 @@ describe('buildOpenApiDocument', () => {
       '400',
       '404',
       '409',
+      '429',
     ]);
     expect(document.components.schemas.ReviewRequest).toMatchObject({
       oneOf: expect.any(Array) as unknown,
     });
     expect(JSON.stringify(document.components.schemas.ReviewRequest)).toContain('expectedSequence');
+  });
+
+  it('documents the rate limit on every write that can be abused, with Retry-After', () => {
+    const writes = [
+      document.paths['/documents']?.post,
+      document.paths['/documents/{id}/versions']?.post,
+      document.paths['/documents/{id}/retry']?.post,
+      document.paths['/values/{id}/review']?.post,
+    ];
+    for (const operation of writes) {
+      expect(operation?.responses['429']).toMatchObject({
+        headers: { 'Retry-After': expect.any(Object) as unknown },
+      });
+    }
+    expect(document.paths['/documents']?.get?.responses['429']).toBeUndefined();
   });
 
   it('carries the API version and no JSON Schema $id or $schema in components', () => {

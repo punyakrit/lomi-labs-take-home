@@ -31,7 +31,11 @@ describe('the same-origin API proxy (ADR 0014)', () => {
     );
     const request = new Request('http://web.local/api/documents/abc/versions?x=1', {
       method: 'POST',
-      headers: { 'content-type': 'multipart/form-data; boundary=b', cookie: 'secret=1' },
+      headers: {
+        'content-type': 'multipart/form-data; boundary=b',
+        cookie: 'secret=1',
+        'x-forwarded-for': '203.0.113.7',
+      },
       body: 'payload',
     });
 
@@ -42,6 +46,7 @@ describe('the same-origin API proxy (ADR 0014)', () => {
     expect(init?.method).toBe('POST');
     expect(new Headers(init?.headers).get('content-type')).toBe('multipart/form-data; boundary=b');
     expect(new Headers(init?.headers).has('cookie')).toBe(false);
+    expect(new Headers(init?.headers).get('x-forwarded-for')).toBe('203.0.113.7');
     expect(init?.body).toBeInstanceOf(ReadableStream);
     expect(response.status).toBe(201);
     expect(response.headers.get('location')).toBe('/api/documents/abc/versions/2');

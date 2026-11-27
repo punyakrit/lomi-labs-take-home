@@ -42,6 +42,17 @@ const app = await buildApp({
   reviews: createReviewService({ db }),
   maxUploadBytes: config.MAX_UPLOAD_BYTES,
   apiVersion,
+  trustedProxies: config.TRUSTED_PROXIES,
+  rateLimits: {
+    uploads:
+      config.RATE_LIMIT_UPLOADS === 0
+        ? null
+        : { max: config.RATE_LIMIT_UPLOADS, windowMs: config.RATE_LIMIT_UPLOADS_WINDOW_MS },
+    reviews:
+      config.RATE_LIMIT_REVIEWS === 0
+        ? null
+        : { max: config.RATE_LIMIT_REVIEWS, windowMs: config.RATE_LIMIT_REVIEWS_WINDOW_MS },
+  },
   readinessChecks: {
     postgres: {
       required: true,

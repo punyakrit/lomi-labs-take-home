@@ -68,6 +68,8 @@ interface ResponseSpec {
   /** Response body; omitted for none. A problem response uses application/problem+json. */
   readonly body?: ComponentName | { readonly oneOf: readonly ComponentName[] };
   readonly location?: string;
+  /** Adds a Retry-After header (seconds). */
+  readonly retryAfter?: boolean;
 }
 
 interface OperationSpec {
@@ -88,12 +90,19 @@ interface OperationSpec {
 const problem = (description: string): ResponseSpec => ({ description, body: 'Problem' });
 const invalid = problem('Invalid path parameter or body (VALIDATION_FAILED).');
 const notFound = problem('No such document, version or value (NOT_FOUND).');
+const rateLimited: ResponseSpec = {
+  description:
+    'Too many requests from this address (RATE_LIMITED). Uploads, new versions and retries share one per-IP budget; reviews have their own.',
+  body: 'Problem',
+  retryAfter: true,
+};
 const uploadErrors = {
   400: problem('A form field is missing or invalid (VALIDATION_FAILED).'),
   413: problem('The file is larger than the upload limit (PAYLOAD_TOO_LARGE).'),
   415: problem(
     'Not multipart/form-data (UNSUPPORTED_MEDIA_TYPE), or the file is not a PDF (NOT_A_PDF).',
   ),
+  429: rateLimited,
 } as const;
 
 /** Every operation the API serves. */
@@ -193,6 +202,7 @@ export const API_OPERATIONS: readonly OperationSpec[] = [
       400: invalid,
       404: notFound,
       409: problem('The latest run is not failed (RUN_NOT_RETRYABLE).'),
+      429: rateLimited,
     },
   },
   {
@@ -221,6 +231,7 @@ export const API_OPERATIONS: readonly OperationSpec[] = [
           'The value was reviewed since the sequence you sent (REVIEW_CONFLICT, with the value as it is now), or its version is not current (VERSION_NOT_CURRENT).',
         body: { oneOf: ['ReviewConflict', 'Problem'] },
       },
+      429: rateLimited,
     },
   },
   {
@@ -319,6 +330,14 @@ function response(status: number, spec: ResponseSpec): JsonSchema {
       description: 'Request id, also in the logs. Sent back when the client supplies one.',
       schema: { type: 'string' },
     },
+    ...(spec.retryAfter === true
+      ? {
+          'Retry-After': {
+            description: 'Seconds until the rate limit allows another request.',
+            schema: { type: 'integer', minimum: 0 },
+          },
+        }
+      : {}),
     ...(spec.location === undefined
       ? {}
       : {

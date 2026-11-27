@@ -10,6 +10,8 @@ export const PROBLEM_CODES = [
   'RUN_NOT_RETRYABLE',
   'VERSION_NOT_CURRENT',
   'REVIEW_CONFLICT',
+  /** Per-IP rate limit on uploads, retries or reviews (a public demo's abuse protection). */
+  'RATE_LIMITED',
   'INTERNAL_ERROR',
   /** Only from the web app's same-origin proxy: the API could not be reached (ADR 0014). */
   'API_UNAVAILABLE',

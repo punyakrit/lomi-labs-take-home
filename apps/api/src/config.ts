@@ -19,6 +19,17 @@ const envSchema = z.object({
     .positive()
     .default(10 * MEBIBYTE),
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
+  /**
+   * IP/CIDR list of proxies whose X-Forwarded-For decides the client address (rate limits).
+   * Set it only when a proxy in front overwrites the header (Caddy in the production overlay);
+   * empty otherwise, so a client cannot choose its own rate-limit bucket.
+   */
+  TRUSTED_PROXIES: z.string().default(''),
+  /** Per-IP limits (abuse protection). 0 turns a limit off. */
+  RATE_LIMIT_UPLOADS: z.coerce.number().int().min(0).default(30),
+  RATE_LIMIT_UPLOADS_WINDOW_MS: z.coerce.number().int().positive().default(3_600_000),
+  RATE_LIMIT_REVIEWS: z.coerce.number().int().min(0).default(300),
+  RATE_LIMIT_REVIEWS_WINDOW_MS: z.coerce.number().int().positive().default(600_000),
 });
 
 export type ApiConfig = z.infer<typeof envSchema>;

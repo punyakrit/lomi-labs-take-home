@@ -8,7 +8,11 @@ import { webConfig, type WebConfig } from '../../../src/server/config.ts';
  * are forwarded, so cookies and other browser headers never reach it.
  */
 
-const REQUEST_HEADERS = ['content-type', 'accept', 'x-request-id'];
+/**
+ * x-forwarded-for carries the client address set by the TLS proxy in front (Caddy overwrites any
+ * client-sent value); the API trusts it only from configured proxy addresses (ADR 0020).
+ */
+const REQUEST_HEADERS = ['content-type', 'accept', 'x-request-id', 'x-forwarded-for'];
 const RESPONSE_HEADERS = ['content-type', 'location', 'x-request-id', 'cache-control'];
 
 function problem(status: number, code: Problem['code'], title: string, detail: string): Response {

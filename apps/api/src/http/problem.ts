@@ -65,6 +65,8 @@ export const problems = {
       'Run not retryable',
       `Only a failed extraction can be retried; the latest run of the newest version is ${status}.`,
     ),
+  rateLimited: (detail: string) =>
+    new ProblemError(429, 'RATE_LIMITED', 'Too many requests', detail),
   versionNotCurrent: (versionNumber: number, currentVersionNumber: number) =>
     new ProblemError(
       409,

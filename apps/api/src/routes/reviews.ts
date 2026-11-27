@@ -8,15 +8,16 @@ import {
 import type { FastifyInstance } from 'fastify';
 
 import { parseInput, problems } from '../http/problem.ts';
+import { limitedRoute, type RateLimits } from '../http/rate-limit.ts';
 import { send } from '../http/send.ts';
 import type { ReviewService } from '../services/reviews.ts';
 
 /** Review routes: parse input, call the service, map the outcome to HTTP. */
 export function registerReviewRoutes(
   app: FastifyInstance,
-  { service }: { service: ReviewService },
+  { service, rateLimits }: { service: ReviewService; rateLimits?: RateLimits | undefined },
 ): void {
-  app.post('/values/:id/review', async (request, reply) => {
+  app.post('/values/:id/review', limitedRoute(rateLimits, 'reviews'), async (request, reply) => {
     const { id } = parseInput(valueParamsSchema, request.params);
     const body = parseInput(reviewRequestSchema, request.body);
     const outcome = await service.review(id, body);
