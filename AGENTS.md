@@ -18,6 +18,8 @@ PDFs go in, an LLM extracts typed values, a human reviews each value against the
 | `packages/db`                                 | Prisma schema, migrations, seed, client, guarded data-access functions.                    | `core`                    |
 | `packages/tsconfig`, `packages/eslint-config` | Shared strict config.                                                                      | n/a                       |
 | `fixtures/`                                   | Sample PDFs and field definitions from the brief. Read-only.                               | n/a                       |
+| `docker/`, `docker-compose.yml`               | Multi-stage images (Node services, Next.js) and the local stack.                           | n/a                       |
+| `docs/`                                       | `DESIGN.md`, `adr/`, `STATUS.md`.                                                          | n/a                       |
 
 ## Commands
 
