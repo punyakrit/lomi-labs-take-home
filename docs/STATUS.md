@@ -3,7 +3,7 @@
 Living record of what is done, what is next and what is open. Updated at the end of every step.
 Deadline (BRIEF.md): **Sat 28 Nov 2026, 23:59 UTC**.
 
-Last updated: 2026-11-27, end of Step 2.
+Last updated: 2026-11-27, end of Step 3.
 
 ## Done
 
@@ -47,11 +47,20 @@ Bugs found by the new tests and fixed:
 - **Model comparison** and **ADR 0016**: default `claude-sonnet-5-5`, effort `low`.
 - **Chaos**: `scripts/chaos/run.ts` and the `docker-compose.fake-llm.yml` overlay; CI runs it, and the stack smoke test checks the seeded documents end extracted.
 
+### Step 3: re-extraction, carry-over, reviews, progress, OpenAPI
+
+- **Carry-over** (ADR 0008): the rule is a pure function in `packages/core` (`decideCarryOver`), tested on the real invoice v1/v2 text and with fast-check properties (text inserted, removed or reflowed around unchanged evidence; any equivalent quote; evidence removed). Mutating the rule (quote against quote, or no evidence check) makes the properties fail. `packages/db` runs it inside the fenced commit: baseline = newest older version with an extracted run; every value gets `comparison` and `previous_value_id`; effective reviews of unchanged values are copied as `carried_over` rows linked to their source; gaps never carry over; corrections carry over. The commit returns a summary the worker logs (baseline version, comparison counts, reviews carried).
+- **Reviews** (ADR 0007, ADR 0017): `POST /values/:id/review` with `approve` or `correct` (canonical value validated by field type, optional note) and a required `expectedSequence`. Append-only; `201`, or `200` for a replay (identical review based on the same state, no new row); `400` for an invalid correction; `409 VERSION_NOT_CURRENT` for older versions; `409 REVIEW_CONFLICT` with the value as it is now for a stale request. The value row is locked and the document row share-locked, so a review and an upload of a newer version serialise. New migration: `review.based_on_sequence` with a unique index per value and a CHECK.
+- **Progress**: `GET /documents/:id/progress` (pending, approved, corrected, carried over, total, for the current version). Values carry their effective review and the previous version's value and review; `GET /documents/:id/versions/:number` keeps every earlier version, its values and reviews readable.
+- **OpenAPI 3.1** (ADR 0018): generated from the zod contracts, validated against the official schema in a test, served at `/openapi.json` and through Swagger UI at `/docs` with local assets. The API refuses to register a route the document does not describe.
+- **Tests**: 232 unit tests and 106 integration tests. New: carry-over and correction rules (core), carry-over in the commit, reviews, concurrency, replay and progress (db), re-extraction of the fixture PDFs through the worker, the review flow over HTTP (api), two chaos scenarios with revisions during extraction.
+
+Bug found by a database constraint and fixed: carried-over approvals stored `corrected_value` as JSON `null` instead of SQL `NULL`; `review_correction_has_value_check` rejected the commit in the first test run.
+
 ## Next
 
 | Step | Scope                                                                                               |
 | ---- | --------------------------------------------------------------------------------------------------- |
-| 3    | Re-extraction: carry-over, supersede, reviews, progress endpoint                                    |
 | 4    | Review UI: list, detail with evidence highlighting, approve/correct, gaps, previous values, polling |
 | 5    | README, Compose smoke script, final pass on docs                                                    |
 | 6    | Deployment behind HTTPS with the same Compose file (host chosen by the owner)                       |
@@ -63,6 +72,15 @@ Bugs found by the new tests and fixed:
 - The owner adds `ANTHROPIC_API_KEY` to `.env` before Step 2; it is never read or printed here.
 - Repository: private `punyakrit/lomi-labs-take-home`, public at submission.
 - A live deployment is in scope as the last step.
+
+## Deviations in Step 3
+
+- **`expectedSequence` is required** in the review body (null for an unreviewed value), so every review states what it was based on; a missing field is a `400`, not an implicit "latest".
+- **Replay answers `200`, not `201`**, with the same body, so a client can tell a double submit from a new review; no idempotency-key header is needed (ADR 0017).
+- **Corrections are sent in canonical form** (`yyyy-mm-dd`, plain decimals, `{ amount, currency }`), not as written in a document; the UI will offer typed inputs.
+- **Progress counts stored values**: while a new version is queued or extracting, all counts are zero and `status` says why, rather than reporting fields not yet produced as pending.
+- **Additions**: the database backstop for stale reviews (unique `(value_id, based_on_sequence)`), the document share lock that freezes the carry-over baseline, the undocumented-route guard, OpenAPI validation against the official schema, and a chaos scenario that kills the worker during a revision.
+- **Process note**: ADR 0016 was missing from the ADR index since Step 2; added.
 
 ## Deviations in Step 2
 
@@ -81,6 +99,35 @@ Bugs found by the new tests and fixed:
 ## Open questions
 
 None at the moment.
+
+## Step 3 verification
+
+Run on 2026-11-27 against commit `1f9ccf5`.
+
+| Check                                                                                 | Result                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm check`                                                                          | exit 0; 27/27 tasks, 0 cached. Unit tests: core 138, api 36, worker 22, contracts 21, db 8, tsconfig 3, eslint-config 3, web 1 (232)                                                                                                                                                                          |
+| `pnpm test:integration`                                                               | exit 0; db 63, worker 25, api 18 (106)                                                                                                                                                                                                                                                                        |
+| `node scripts/chaos/run.ts`                                                           | 7/7 scenarios passed (5 from Step 2, 2 new); see the table below                                                                                                                                                                                                                                              |
+| `docker compose up --build --wait`, real model                                        | exit 0; migrate applied `20261127200000_review_based_on_sequence`; worker `/readyz`: `{"provider":"anthropic","model":"claude-sonnet-5-5","configured":true}`                                                                                                                                                 |
+| Reviews on the seeded invoice v1 (real model values)                                  | 3 approvals (`invoice_number`, `issue_date`, `due_date`) and 1 correction (`vendor_name` to `Meridian Office Supplies LLC`, note "legal name casing"), each `201`; progress `pending 1, approved 3, corrected 1`                                                                                              |
+| Upload `fixtures/documents/invoice-001.v2.pdf` through `POST /documents/:id/versions` | `201`, `Location: /documents/<id>/versions/2`; extracted by `claude-sonnet-5-5` in about 4 s (1,517 input / 267 output tokens, 2,804 ms); progress `pending 2, carriedOver 3, total 5`                                                                                                                        |
+| Version 2 values                                                                      | `due_date` changed, pending, previous `2025-10-14` with its approval; `total_amount` changed, pending, previous `5230.29 USD`, no review; `invoice_number`, `issue_date` unchanged, approvals carried over; `vendor_name` unchanged, correction carried over (effective value `Meridian Office Supplies LLC`) |
+| Review a version 1 value after the upload                                             | `409 VERSION_NOT_CURRENT`                                                                                                                                                                                                                                                                                     |
+| `/openapi.json`, `/docs/`                                                             | OpenAPI `3.1.0`, 10 paths, 19 component schemas; docs page `200 text/html`                                                                                                                                                                                                                                    |
+| GitHub Actions                                                                        | run `46020025571` on `1f9ccf5`: all four jobs passed (format/lint/typecheck/test/build; integration tests; image build and stack smoke test; chaos scenarios including the two new ones)                                                                                                                      |
+
+Chaos scenarios (fake LLM with 4 s latency):
+
+| Scenario                                                                                         | Final state                                                                                                                                                          | Attempts (current run)                  | Result |
+| ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ------ |
+| compose restart                                                                                  | extracted, 5 values                                                                                                                                                  | released > succeeded                    | pass   |
+| worker SIGKILL mid-run                                                                           | extracted, 5 values                                                                                                                                                  | lease_lost > succeeded                  | pass   |
+| Redis FLUSHALL while extracting, then restart                                                    | extracted, 5 values                                                                                                                                                  | released > succeeded                    | pass   |
+| Redis stopped during the upload                                                                  | extracted, 5 values                                                                                                                                                  | succeeded                               | pass   |
+| double retry of a failed run                                                                     | extracted, 5 values                                                                                                                                                  | succeeded; retries answered 202 and 409 | pass   |
+| new version uploaded while v1 extracts                                                           | v2 extracted with no baseline (all `new`); v1 superseded                                                                                                             | succeeded                               | pass   |
+| v1 extracted and 3 values approved; v2 uploaded, v3 uploaded while v2 extracts, worker SIGKILLed | v3 extracted against v1: `invoice_number`, `issue_date` carried over, `due_date` pending (changed), others pending; v2 superseded; nothing left queued or extracting | lease_lost > succeeded                  | pass   |
 
 ## Step 2 verification
 
