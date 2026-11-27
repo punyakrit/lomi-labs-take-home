@@ -50,3 +50,25 @@ export {
   type DocumentStatus,
   type RunStatus,
 } from './run-status.ts';
+export type {
+  ExtractionModel,
+  ExtractionRequest,
+  ExtractionResult,
+  ModelCallRecord,
+} from './extraction-model.ts';
+export {
+  backoffDelayMs,
+  ExtractionFailure,
+  FAILURE_CODES,
+  isRetryable,
+  type BackoffPolicy,
+  type FailureCode,
+} from './failures.ts';
+export {
+  buildExtractionPrompt,
+  extractionOutputSchema,
+  fieldOutputSchema,
+  PROMPT_VERSION,
+  type ExtractionOutput,
+  type ExtractionPrompt,
+} from './prompt.ts';
