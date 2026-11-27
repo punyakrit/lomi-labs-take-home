@@ -454,4 +454,76 @@ describe('retryRun', () => {
     expect(results.map((result) => result.kind).sort()).toEqual(['not_retryable', 'retried']);
     expect(await db.extractionRun.count()).toBe(2);
   });
+
+  it('never queues a retry on a version that a concurrent upload just replaced', async () => {
+    const { runId, documentId, versionId } = await newRun();
+    const claim = await claimed(runId);
+    await failRun(db, {
+      runId,
+      attemptId: claim.attemptId,
+      code: 'llm_auth',
+      message: 'x',
+      call: null,
+    });
+
+    // An upload of version 2 in flight: it has bumped the document's version counter (as
+    // addVersion does) and created version 2 with a queued run, but not committed yet.
+    let commitUpload: () => void = () => undefined;
+    const uploadMayCommit = new Promise<void>((resolve) => {
+      commitUpload = resolve;
+    });
+    let uploadStarted: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => {
+      uploadStarted = resolve;
+    });
+    const upload = db.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`UPDATE "document" SET "latest_version_number" = 2 WHERE "id" = ${documentId}::uuid`;
+        const version = await tx.documentVersion.create({
+          data: {
+            documentId,
+            number: 2,
+            fileName: 'v2.pdf',
+            sizeBytes: 3,
+            sha256: 'x'.repeat(64),
+            file: { create: { bytes: pdf('v2') } },
+          },
+        });
+        await tx.extractionRun.create({ data: { versionId: version.id, trigger: 'upload' } });
+        uploadStarted();
+        await uploadMayCommit;
+      },
+      { timeout: 10_000 },
+    );
+    await started;
+
+    // Let the retry run against the in-flight upload: it either finishes (the race) or waits for
+    // the upload's lock on the document row (the fix). Only then may the upload commit.
+    const retryState = { settled: false };
+    const retry = retryRun(db, documentId).finally(() => {
+      retryState.settled = true;
+    });
+    const observer = createPrismaClient(testDatabaseUrl('db'));
+    try {
+      for (;;) {
+        if (retryState.settled) break;
+        const [waiting] = await observer.$queryRaw<{ count: bigint }[]>`
+          SELECT count(*) AS count FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+        if ((waiting?.count ?? 0n) > 0n) break;
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    } finally {
+      await observer.$disconnect();
+    }
+    commitUpload();
+    await upload;
+
+    await expect(retry).resolves.toEqual({ kind: 'not_retryable', status: 'queued' });
+    expect(
+      await db.extractionRun.count({
+        where: { versionId, status: { in: ['queued', 'extracting'] } },
+      }),
+    ).toBe(0);
+  });
 });

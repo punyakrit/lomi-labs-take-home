@@ -349,17 +349,22 @@ export type RetryResult =
 /**
  * A user retry: a new queued run for the document's newest version when its latest run failed.
  * The failed run stays as history. Two concurrent retries create one run (row lock, plus the
- * one-active-run-per-version index).
+ * one-active-run-per-version index), and a retry racing an upload never targets the old version.
  */
 export async function retryRun(db: PrismaClient, documentId: string): Promise<RetryResult> {
   try {
     return await db.$transaction(async (tx) => {
+      // Share-lock the document row, which an upload updates: a retry and an upload of a newer
+      // version serialise, so a retry never queues a run on a version that was just replaced.
+      const [document] = await tx.$queryRaw<{ latest_version_number: number }[]>`
+        SELECT "latest_version_number" FROM "document" WHERE "id" = ${documentId}::uuid FOR SHARE`;
+      if (document === undefined) return { kind: 'missing' } as const;
       const [latest] = await tx.$queryRaw<{ id: string; status: RunStatus; version_id: string }[]>`
         SELECT r."id", r."status", r."version_id"
         FROM "extraction_run" r
         JOIN "document_version" v ON v."id" = r."version_id"
         WHERE v."document_id" = ${documentId}::uuid
-          AND v."number" = (SELECT max("number") FROM "document_version" WHERE "document_id" = ${documentId}::uuid)
+          AND v."number" = ${document.latest_version_number}
         ORDER BY r."created_at" DESC, r."id" DESC
         LIMIT 1
         FOR UPDATE OF r`;
