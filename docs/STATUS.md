@@ -21,19 +21,26 @@ Verification results: see "Step 0 verification" below.
 
 ## Next
 
-| Step | Scope                                                                                                                                                                   |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1    | Data model and migration (incl. partial indexes), `core` field catalogue, normalisers, evidence locator and validator (unit tests first), fixture seed, API upload/read |
-| 2    | Worker: BullMQ consumer, claim/heartbeat/fenced commit, reconciler, unpdf parsing, Anthropic structured output, attempt log; failure-mode integration tests             |
-| 3    | Re-extraction: carry-over, supersede, reviews, progress endpoint                                                                                                        |
-| 4    | Review UI: list, detail with evidence highlighting, approve/correct, gaps, previous values, polling                                                                     |
-| 5    | README, Compose smoke script, final pass on docs; optional deployment                                                                                                   |
+| Step | Scope                                                                                                                                                                                                                                 |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | Data model and migration (incl. partial indexes), `core` field catalogue, normalisers, evidence locator and validator (unit tests first), fixture seed, API upload/read                                                               |
+| 2    | Worker: BullMQ consumer, claim/heartbeat/fenced commit, reconciler, unpdf parsing, Anthropic structured output, attempt log; failure-mode integration tests; model comparison (Haiku 5.5, Sonnet 5.5, Opus 5.5) and default-model ADR |
+| 3    | Re-extraction: carry-over, supersede, reviews, progress endpoint                                                                                                                                                                      |
+| 4    | Review UI: list, detail with evidence highlighting, approve/correct, gaps, previous values, polling                                                                                                                                   |
+| 5    | README, Compose smoke script, final pass on docs                                                                                                                                                                                      |
+| 6    | Deployment behind HTTPS with the same Compose file (host chosen by the owner)                                                                                                                                                         |
+
+## Decisions from review (2026-11-27)
+
+- DESIGN section 12 changes approved.
+- No default model until Step 2 measures Haiku 5.5, Sonnet 5.5 and Opus 5.5 on the fixtures (accuracy, gaps, latency, tokens, cost from the official pricing page). Refusal fallback only if the docs confirm it works with structured output. Any price or ratio in the docs must cite the pricing page and the date checked.
+- The owner adds `ANTHROPIC_API_KEY` to `.env` before Step 2; it is never read or printed here.
+- Repository: private `punyakrit/lomi-labs-take-home`, public at submission.
+- A live deployment is in scope as the last step.
 
 ## Open questions
 
-1. **Anthropic API key for verification.** Real extraction (Step 2) needs `ANTHROPIC_API_KEY` in `.env`. I will not read `.env`; please add the key yourself when we get there. The default model is `claude-opus-5-5` (overridable with `ANTHROPIC_MODEL`).
-2. **Git remote.** The repository has no remote, so CI has not run on GitHub yet. Where should it be pushed (and public or private)?
-3. **Deployment.** The brief asks for a live link if possible. Is a deployment in scope, and on which platform?
+None at the moment.
 
 ## Step 0 verification
 
