@@ -1,0 +1,91 @@
+@import 'tailwindcss';
+
+/*
+ * Tokens. The default palette is removed on purpose: every colour below either is neutral or
+ * names a review state, so colour on screen always means something. Text colours meet WCAG AA
+ * (4.5:1) on white and on their own tint; see docs/DESIGN.md section 13.
+ */
+@theme {
+  --color-*: initial;
+  --color-white: #ffffff;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --color-canvas: #f3f5f7;
+  --color-ink: #1d2530;
+  --color-muted: #545e6c;
+  --color-rule: #dce1e7;
+  --color-rule-strong: #8a94a3;
+  --color-subtle: #eceff3;
+
+  /* States: text, tint (background), stripe (left edge, decorative: the state is always named). */
+  --color-review: #1e4db0;
+  --color-review-tint: #eaf0fc;
+  --color-review-stripe: #2f64d6;
+  --color-changed: #8a4500;
+  --color-changed-tint: #fcefd9;
+  --color-changed-stripe: #bd760a;
+  --color-gap: #6a2bb0;
+  --color-gap-tint: #f2ebfc;
+  --color-gap-stripe: #8a52d4;
+  --color-approved: #196638;
+  --color-approved-tint: #e5f3e9;
+  --color-approved-stripe: #2e8a4e;
+  --color-corrected: #0a6470;
+  --color-corrected-tint: #e1f2f4;
+  --color-corrected-stripe: #14808c;
+  --color-carried: #4a5e52;
+  --color-carried-tint: #ecf1ed;
+  --color-carried-stripe: #9ab0a2;
+  --color-failed: #a4241a;
+  --color-failed-tint: #fbe9e7;
+  --color-failed-stripe: #c8372c;
+  --color-processing: #545e6c;
+  --color-processing-tint: #eceff3;
+
+  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  /* Only for the parsed document text and quotes from it: it is what the machine read. */
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.375rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1.1875rem;
+  --text-lg--line-height: 1.625rem;
+  --text-headline: 1.75rem;
+  --text-headline--line-height: 2.25rem;
+}
+
+@layer base {
+  html {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 100%;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    font-size: var(--text-sm);
+    line-height: var(--text-sm--line-height);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+
+  mark {
+    background-color: transparent;
+    color: inherit;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+}
