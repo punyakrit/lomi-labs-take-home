@@ -1,0 +1,175 @@
+{
+  "description": "Correct value of every field of the fixtures, taken from the parsed text (packages/core/test-fixtures). Used to score model runs and to script the fake model. Checked by golden.test.ts.",
+  "entries": [
+    {
+      "id": "invoice-001.v1",
+      "fixtureFile": "documents/invoice-001.pdf",
+      "documentType": "invoice",
+      "textSha256": "e426056e835daac4ecdead1e2017842e9b372f1746cd941d8f58361fa842fe62",
+      "fields": {
+        "invoice_number": {
+          "status": "found",
+          "raw": "INV-2025-0847",
+          "quote": "Invoice Number: INV-2025-0847",
+          "value": "INV-2025-0847"
+        },
+        "issue_date": {
+          "status": "found",
+          "raw": "2025-09-14",
+          "quote": "Issue Date: 2025-09-14",
+          "value": "2025-09-14"
+        },
+        "due_date": {
+          "status": "found",
+          "raw": "2025-10-14",
+          "quote": "Due Date: 2025-10-14",
+          "value": "2025-10-14"
+        },
+        "vendor_name": {
+          "status": "found",
+          "raw": "MERIDIAN OFFICE SUPPLIES LLC",
+          "quote": "MERIDIAN OFFICE SUPPLIES LLC",
+          "value": "MERIDIAN OFFICE SUPPLIES LLC"
+        },
+        "total_amount": {
+          "status": "found",
+          "raw": "$5,230.29",
+          "quote": "Total Due: $5,230.29",
+          "value": {
+            "amount": "5230.29",
+            "currency": "USD"
+          }
+        }
+      }
+    },
+    {
+      "id": "invoice-001.v2",
+      "fixtureFile": "documents/invoice-001.v2.pdf",
+      "documentType": "invoice",
+      "textSha256": "251bc423d082898252e20f78086f8782c2f71d1ab0f3d70368a7867aded234da",
+      "fields": {
+        "invoice_number": {
+          "status": "found",
+          "raw": "INV-2025-0847",
+          "quote": "Invoice Number: INV-2025-0847",
+          "value": "INV-2025-0847"
+        },
+        "issue_date": {
+          "status": "found",
+          "raw": "2025-09-14",
+          "quote": "Issue Date: 2025-09-14",
+          "value": "2025-09-14"
+        },
+        "due_date": {
+          "status": "found",
+          "raw": "2025-11-13",
+          "quote": "Due Date: 2025-11-13",
+          "value": "2025-11-13"
+        },
+        "vendor_name": {
+          "status": "found",
+          "raw": "MERIDIAN OFFICE SUPPLIES LLC",
+          "quote": "MERIDIAN OFFICE SUPPLIES LLC",
+          "value": "MERIDIAN OFFICE SUPPLIES LLC"
+        },
+        "total_amount": {
+          "status": "found",
+          "raw": "$6,126.45",
+          "quote": "Total Due: $6,126.45",
+          "value": {
+            "amount": "6126.45",
+            "currency": "USD"
+          }
+        }
+      }
+    },
+    {
+      "id": "lease-excerpt-001",
+      "fixtureFile": "documents/lease-excerpt-001.pdf",
+      "documentType": "lease",
+      "textSha256": "c479b8b221152b27f676bd63970a64e6631499d6fdcb505d7d573fc97b8a70a2",
+      "fields": {
+        "tenant_name": {
+          "status": "found",
+          "raw": "Dana Okafor",
+          "quote": "Dana Okafor (\"Tenant\")",
+          "value": "Dana Okafor"
+        },
+        "monthly_rent": {
+          "status": "found",
+          "raw": "$2,350.00",
+          "quote": "monthly rent of $2,350.00",
+          "value": {
+            "amount": "2350",
+            "currency": "USD"
+          }
+        },
+        "security_deposit": {
+          "status": "found",
+          "raw": "$3,525.00",
+          "quote": "the sum of $3,525.00 as a security deposit",
+          "value": {
+            "amount": "3525",
+            "currency": "USD"
+          }
+        },
+        "lease_start": {
+          "status": "found",
+          "raw": "March 1, 2025",
+          "quote": "commencing on March 1, 2025",
+          "value": "2025-03-01"
+        },
+        "term_months": {
+          "status": "found",
+          "raw": "24",
+          "quote": "shall be twenty-four (24) months",
+          "value": "24"
+        }
+      }
+    },
+    {
+      "id": "market-report-excerpt-001",
+      "fixtureFile": "documents/market-report-excerpt-001.pdf",
+      "documentType": "market_report",
+      "textSha256": "607e1a1fe83f7bc3244b56660f0ffc36e73d7828512afb832bbbdc826fe1c79f",
+      "fields": {
+        "report_quarter": {
+          "status": "found",
+          "raw": "Q3 2025",
+          "quote": "Reporting Period: Q3 2025",
+          "value": "Q3 2025"
+        },
+        "market_area": {
+          "status": "found",
+          "raw": "Eastport-Harborview Submarket",
+          "quote": "Market Area: Eastport-Harborview Submarket",
+          "value": "Eastport-Harborview Submarket"
+        },
+        "vacancy_rate": {
+          "status": "found",
+          "raw": "4.2%",
+          "quote": "The overall vacancy rate declined to 4.2%",
+          "value": "4.2"
+        },
+        "average_rent_1br": {
+          "status": "found",
+          "raw": "$1,985",
+          "quote": "Average asking rent for a one-bedroom unit reached $1,985 per month",
+          "value": {
+            "amount": "1985",
+            "currency": "USD"
+          }
+        },
+        "year_over_year_rent_growth": {
+          "status": "found",
+          "raw": "3.8%",
+          "quote": "a year-over-year increase of 3.8%",
+          "value": "3.8"
+        },
+        "median_household_income": {
+          "status": "not_found"
+        }
+      }
+    }
+  ]
+}

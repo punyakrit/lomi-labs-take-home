@@ -1,21 +1,38 @@
 import { createServer, type Server } from 'node:http';
 
-/** Reports whether the worker is healthy; extended with queue and database state in Step 2. */
-export type HealthProbe = () => { healthy: boolean; details: Record<string, unknown> };
+export interface HealthProbes {
+  /** Liveness: the process is running and not shutting down. */
+  readonly live: () => boolean;
+  /** Readiness: required dependencies are reachable, plus an informational report. */
+  readonly ready: () => Promise<{ ready: boolean; report: Record<string, unknown> }>;
+}
 
 /**
- * Minimal HTTP server for container health checks. The worker has no other HTTP surface,
- * so this uses node:http rather than pulling in a framework.
+ * `/healthz` (liveness, used by the container health check) and `/readyz` (dependencies and the
+ * LLM configuration). The worker has no other HTTP surface, so this uses node:http.
  */
-export function createHealthServer(probe: HealthProbe): Server {
+export function createHealthServer(probes: HealthProbes): Server {
   return createServer((request, response) => {
+    const send = (status: number, body: unknown) => {
+      response.writeHead(status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(body));
+    };
     if (request.method === 'GET' && request.url === '/healthz') {
-      const { healthy, details } = probe();
-      response.writeHead(healthy ? 200 : 503, { 'content-type': 'application/json' });
-      response.end(JSON.stringify({ status: healthy ? 'ok' : 'error', ...details }));
+      const live = probes.live();
+      send(live ? 200 : 503, { status: live ? 'ok' : 'error' });
       return;
     }
-    response.writeHead(404, { 'content-type': 'application/json' });
-    response.end(JSON.stringify({ status: 'not_found' }));
+    if (request.method === 'GET' && request.url === '/readyz') {
+      probes.ready().then(
+        ({ ready, report }) => {
+          send(ready ? 200 : 503, { status: ready ? 'ok' : 'error', ...report });
+        },
+        () => {
+          send(503, { status: 'error' });
+        },
+      );
+      return;
+    }
+    send(404, { status: 'not_found' });
   });
 }
