@@ -1,0 +1,377 @@
+# Design: PDF extraction with evidence-checked human review
+
+Status: accepted for implementation (Step 0). Source of truth for requirements: [`BRIEF.md`](../BRIEF.md).
+Each significant choice has an ADR in [`docs/adr/`](adr/README.md); this document links to them instead of repeating the reasoning.
+
+## 1. Context and goals
+
+Clients send PDFs (invoices, leases, market reports). An LLM extracts a fixed set of fields per document type. A reviewer checks every value against the passage it came from and approves or corrects it. When a revised PDF arrives, reviews whose evidence did not change carry over; everything else goes back to the reviewer.
+
+Goals, in priority order:
+
+1. **Nothing a user can see is ever lost or duplicated.** Values, reviews and run outcomes live in Postgres. Restarts, killed containers, a Redis `FLUSHALL` and duplicate job delivery all converge to the same state.
+2. **No unverified value reaches a reviewer.** Every value carries a quote that appears verbatim in the parsed text of its own version. Anything else is a gap with a reason.
+3. **Reviewed work survives revisions.** A reviewer re-reviews exactly the values whose evidence changed.
+4. **Uploads are instant.** The request path is one Postgres transaction. Parsing and the LLM call run in the worker.
+5. **Every run is debuggable.** The prompt, raw response, model, token usage and outcome of every attempt are stored.
+
+Non-goals (deliberately out of scope): authentication and reviewer identity, multi-tenancy, OCR for scanned PDFs, arbitrary/user-defined document types, editing field definitions, streaming updates to the UI, object storage for PDFs, horizontal autoscaling. Section 11 describes what changes when these matter.
+
+## 2. Architecture
+
+```mermaid
+flowchart LR
+  subgraph browser[Browser]
+    UI[Review UI]
+  end
+  subgraph web["apps/web (Next.js App Router)"]
+    Pages[Pages]
+    Proxy["/api/* proxy route"]
+  end
+  subgraph api["apps/api (Fastify)"]
+    Routes[Routes: validate + map] --> Services[Application services]
+  end
+  subgraph worker["apps/worker"]
+    Processor[Job processor]
+    Reconciler[Reconciler]
+    Parser[PDF parser: unpdf]
+    LLM[LLM adapter: Anthropic]
+  end
+  PG[("Postgres: system of record")]
+  R[("Redis: BullMQ dispatch only")]
+  Claude[[Anthropic Messages API]]
+
+  UI --> Pages
+  UI -- "poll every 2 s while active" --> Proxy --> Routes
+  Services -- "one transaction" --> PG
+  Services -. "add(jobId = runId), best effort" .-> R
+  R -- job --> Processor
+  Reconciler -- "find queued / expired-lease runs" --> PG
+  Reconciler -. "re-add(jobId = runId)" .-> R
+  Processor -- "claim / heartbeat / fenced commit" --> PG
+  Processor --> Parser
+  Processor --> LLM --> Claude
+```
+
+| Unit | Responsibility | Depends on |
+|---|---|---|
+| `apps/api` | HTTP API. Routes validate input with zod and map results to HTTP; application services own the transactions. | `contracts`, `core`, `db`, BullMQ (producer) |
+| `apps/worker` | Claims runs, parses PDFs, calls the LLM, validates evidence, commits results; reconciles Postgres with the queue. Exposes `/healthz`. | `contracts`, `core`, `db`, BullMQ, unpdf, Anthropic SDK |
+| `apps/web` | Review UI. Talks to the API only, through a same-origin proxy route ([ADR 0014](adr/0014-web-talks-to-api-through-same-origin-proxy.md)). | `contracts` |
+| `packages/core` | Pure domain logic, no I/O: field catalogue, value normalisation, evidence location and validation, carry-over decision, run transition rules, prompt and response schema, error taxonomy. | zod |
+| `packages/contracts` | Zod schemas and types for HTTP requests/responses and the queue job payload. The only package `web` imports. | zod |
+| `packages/db` | Prisma schema, migrations, client factory, seed, and the guarded data-access functions (claim, heartbeat, fenced commit, supersede, reconcile scan) that enforce database invariants. | Prisma 7, `core` |
+| `packages/tsconfig`, `packages/eslint-config` | Shared strict TypeScript presets and ESLint flat configs, including import-boundary rules. | n/a |
+
+Boundary rules are enforced by lint: `core` and `contracts` cannot import I/O libraries or other workspace packages except `core` from `contracts`; `web` can import only `contracts` ([ADR 0001](adr/0001-monorepo-layout-and-package-boundaries.md)).
+
+## 3. Data model
+
+```mermaid
+erDiagram
+  DOCUMENT ||--o{ DOCUMENT_VERSION : "has versions"
+  DOCUMENT_VERSION ||--|| VERSION_FILE : "original PDF"
+  DOCUMENT_VERSION ||--o{ EXTRACTION_RUN : "extracted by"
+  EXTRACTION_RUN ||--o{ EXTRACTION_ATTEMPT : "claimed as"
+  EXTRACTION_RUN ||--o{ EXTRACTED_VALUE : "produces"
+  EXTRACTED_VALUE ||--o{ REVIEW : "reviewed by"
+  EXTRACTED_VALUE |o--o| EXTRACTED_VALUE : "previous (baseline)"
+  REVIEW |o--o| REVIEW : "carried from"
+
+  DOCUMENT {
+    uuid id PK
+    text external_ref UK "fixture id, for idempotent seeding"
+    enum type "invoice | lease | market_report"
+    text title
+    int latest_version_number "atomic counter, serialises uploads"
+  }
+  DOCUMENT_VERSION {
+    uuid id PK
+    uuid document_id FK
+    int number "unique per document"
+    text file_name
+    text sha256
+    text parsed_text "write-once, set by the first run that parses"
+    text parser "e.g. unpdf@2.2.3"
+  }
+  VERSION_FILE {
+    uuid version_id PK
+    bytea bytes
+  }
+  EXTRACTION_RUN {
+    uuid id PK "also the BullMQ job id"
+    uuid version_id FK
+    enum status "queued | extracting | extracted | failed | superseded"
+    enum trigger "upload | seed | retry"
+    int attempt_count
+    int max_attempts
+    uuid current_attempt_id "fencing token"
+    timestamptz lease_expires_at
+    text failure_code
+    text failure_message
+  }
+  EXTRACTION_ATTEMPT {
+    uuid id PK
+    uuid run_id FK
+    int number
+    enum outcome "succeeded | retryable_error | failed | lease_lost | superseded | released"
+    jsonb prompt
+    jsonb raw_response
+    text model
+    int input_tokens
+    int output_tokens
+  }
+  EXTRACTED_VALUE {
+    uuid id PK
+    uuid version_id FK
+    uuid run_id FK
+    text field_key "unique per version"
+    enum field_type "string | date | money | number | percent"
+    jsonb value "canonical, null for a gap"
+    text raw "value as written in the document"
+    text quote
+    int quote_start "offset into parsed_text"
+    int quote_end
+    enum gap_reason
+    text gap_detail
+    uuid previous_value_id FK
+    enum comparison "new | unchanged | changed | not_comparable"
+  }
+  REVIEW {
+    uuid id PK
+    uuid value_id FK
+    enum action "approve | correct"
+    jsonb corrected_value
+    text note
+    enum origin "reviewer | carried_over"
+    uuid carried_from_review_id FK
+  }
+```
+
+Why it is shaped this way:
+
+- **Version is the unit of truth.** A version is immutable once created: its PDF, and its parsed text once written, never change. Evidence offsets point into `parsed_text`, so version N's review UI keeps working after N+1 exists.
+- **Run is the unit of work and the outbox record.** A run row with `status = queued` is the durable intent to extract. Redis holds only a copy of that intent ([ADR 0004](adr/0004-run-row-is-the-outbox-reconciler-re-enqueues.md)). A user retry creates a new run, so failed runs stay as history.
+- **Attempt is the unit of execution.** Each claim of a run creates an attempt row whose id is the fencing token. Prompt, raw response, model, usage and outcome are stored per attempt, so a crash mid-call or a malformed first response is still visible ([ADR 0011](adr/0011-llm-structured-output-and-attempt-log.md)).
+- **Values belong to a version**, unique per `(version_id, field_key)`, written once by the run that succeeds. They are never updated.
+- **Reviews live beside values and are append-only.** The latest review is the effective one. A carried-over review is a new row with `origin = carried_over` and a pointer to the review it copies, so provenance is a chain of rows rather than a flag ([ADR 0007](adr/0007-reviews-are-append-only-records-beside-values.md)).
+- **The original PDF is in Postgres** (`bytea`, in its own table so listing versions never reads blobs). At this scale it keeps one system of record and one backup; section 11 moves it to object storage.
+
+Database-enforced invariants (not just application checks):
+
+| Invariant | Enforcement |
+|---|---|
+| At most one active run per version | partial unique index on `extraction_run(version_id) WHERE status IN ('queued','extracting')` |
+| At most one successful run per version | partial unique index on `extraction_run(version_id) WHERE status = 'extracted'` |
+| One value per field per version | unique `(version_id, field_key)` |
+| Version numbers are dense and unique | unique `(document_id, number)`; number comes from an atomic increment on the document row |
+| A stale worker cannot commit | every write by a worker matches `current_attempt_id` and `status = 'extracting'` |
+
+Prisma's schema language cannot express partial indexes, so they are added in hand-edited migration SQL and covered by an integration test that fails if a later migration drops them.
+
+## 4. Extraction run state machine
+
+```mermaid
+stateDiagram-v2
+  [*] --> queued: upload, seed, or user retry (new run row)
+  queued --> extracting: claim (attempt_count + 1, new lease)
+  extracting --> extracting: lease expired, another worker re-claims
+  extracting --> extracted: fenced commit of values
+  extracting --> queued: retryable error with attempts left, or graceful shutdown releases the lease
+  extracting --> failed: permanent error, or attempts exhausted
+  queued --> superseded: newer version uploaded
+  extracting --> superseded: newer version uploaded
+  extracted --> [*]
+  failed --> [*]
+  superseded --> [*]
+```
+
+- `extracted`, `failed` and `superseded` are terminal. Nothing transitions out of them.
+- **Claim** succeeds only if the run is `queued`, or `extracting` with an expired lease, and `attempt_count < max_attempts`. Otherwise the job is a no-op, and a non-terminal run with no attempts left is marked `failed` (`attempts_exhausted`).
+- **Lease**: 30 s, renewed by a heartbeat every 10 s. A heartbeat that matches no row (lease lost, or superseded) aborts the in-flight LLM call.
+- **Retry budget**: `max_attempts = 3`, counted in Postgres so a Redis flush cannot reset it. BullMQ applies exponential backoff between attempts.
+- **Document status** is the status of the latest run of the document's newest version: `queued | extracting | extracted | failed`.
+
+Timings are environment-configurable; the values above are the defaults.
+
+## 5. Redis and Postgres: where the line is, and how they stay consistent
+
+**Postgres holds everything that must survive**: documents, versions, PDFs, parsed text, runs, attempts, values, reviews. **Redis holds only BullMQ jobs**, and each job is `{ runId }` with `jobId = runId`. Every job can be rebuilt from Postgres, so Redis runs without persistence in Compose: every Redis restart is a `FLUSHALL`, and the system has to handle it ([ADR 0003](adr/0003-postgres-is-the-system-of-record-redis-is-disposable.md)).
+
+```mermaid
+sequenceDiagram
+  participant UI
+  participant API
+  participant PG as Postgres
+  participant R as Redis (BullMQ)
+  participant W as Worker
+  participant C as Claude
+  UI->>API: POST /documents (multipart PDF)
+  API->>PG: BEGIN, insert document, version, file, run(queued), COMMIT
+  API-->>R: add(jobId = runId), fail-fast, errors logged
+  API->>UI: 201, status queued
+  R->>W: job { runId }
+  W->>PG: claim: queued to extracting, attempt + 1, new attempt id
+  W->>PG: parse PDF once, write parsed_text if null
+  W->>C: messages.parse(prompt + text, output schema)
+  loop every 10 s
+    W->>PG: heartbeat (fenced)
+  end
+  C-->>W: per field: status, raw, quote
+  W->>W: validate evidence, normalise, decide carry-over (pure, packages/core)
+  W->>PG: BEGIN, fenced run to extracted, insert values and carried reviews, log attempt, COMMIT
+  UI->>API: GET /documents/:id (poll)
+```
+
+Rules that keep the two stores consistent:
+
+1. **Postgres commits first, then Redis.** The API commits the run, then adds the job. If the add fails (Redis down, timeout), the upload still succeeds; the reconciler adds the job later. The producer connection disables the ioredis offline queue so a Redis outage fails fast instead of hanging the request (BullMQ production guidance).
+2. **The reconciler is the guarantee; the API's enqueue is only the fast path.** On worker start and every 10 s it finds runs that are `queued`, or `extracting` with an expired lease, and re-adds them with `jobId = runId`. BullMQ ignores a job id that already exists, so re-adding is safe. It runs in-process on a timer, not as a BullMQ job scheduler, because a scheduler would be deleted by the same `FLUSHALL` it is meant to recover from.
+3. **Finished jobs are removed from Redis** (`removeOnComplete` and `removeOnFail` set to remove immediately). Postgres keeps the history. If a finished job stayed in Redis, its id would block the reconciler from re-adding a run that still needs work.
+4. **Postgres decides whether work happens.** A job is only a hint. The worker claims the run with a guarded `UPDATE`; duplicate, stale or late jobs find nothing to claim and complete as no-ops.
+5. **Fencing.** The claim stores a fresh attempt id in `current_attempt_id`. Heartbeats and the final commit match on it. A worker that lost its lease (paused, partitioned, slow) cannot write.
+6. **One transaction per state change, never held across I/O.** The LLM call happens outside any transaction. Values, carried reviews, the run's final status and the attempt log commit together or not at all.
+7. **Seeding goes through the same path.** The seed writes documents, versions and `queued` runs to Postgres only; the reconciler enqueues them when the worker starts. The seed never talks to Redis.
+
+## 6. API contract
+
+JSON over HTTP. Request bodies and responses are defined as zod schemas in `packages/contracts` and validated at the API boundary; the web app parses responses with the same schemas. Errors use RFC 9457 problem details (`application/problem+json`) with a stable `code`.
+
+| Method and path | Purpose | Success | Notable errors |
+|---|---|---|---|
+| `POST /documents` | Multipart: `type`, optional `title`, `file`. Creates document, version 1 and a queued run. | `201` + document detail, `Location` | `400` invalid type, `413` too large (10 MB default), `415` not a PDF (magic bytes checked) |
+| `POST /documents/:id/versions` | Multipart: `file`. Creates version N+1 and a queued run; supersedes active runs of older versions. | `201` + document detail | `404`, `413`, `415` |
+| `GET /documents` | List: title, type, status, current version number, progress. | `200` | |
+| `GET /documents/:id` | Current version, status, run info (attempt, failure reason), version history, values once extracted. | `200` | `404` |
+| `GET /documents/:id/versions/:number` | Any version, read-only, including `text` (parsed text) for highlighting. | `200` | `404` |
+| `GET /documents/:id/progress` | `{ versionNumber, status, pending, approved, corrected, carriedOver, total }` for the current version. | `200` | `404` |
+| `POST /values/:id/review` | `{ action: "approve", note? }` or `{ action: "correct", value, note? }`. Appends a review. | `201` + updated value | `400` value fails type validation, `404`, `409 VERSION_NOT_CURRENT` |
+| `POST /documents/:id/retry` | New run for the current version when its latest run is `failed`. | `202` + run | `409 RUN_NOT_RETRYABLE` |
+| `GET /healthz`, `GET /readyz` | Liveness; readiness checks Postgres. Redis is reported but does not fail readiness, because uploads work without it. | `200` | `503` |
+
+A value in responses:
+
+```jsonc
+{
+  "id": "…", "field": "total_amount", "type": "money", "label": "Total amount",
+  "status": "found",                       // or "gap"
+  "value": { "amount": "5230.29", "currency": "USD" },
+  "raw": "$5,230.29",
+  "evidence": { "quote": "Total Due: $5,230.29", "start": 812, "end": 832 },
+  "gap": null,                              // { "reason": "quote_not_in_text", "detail": "…" }
+  "review": { "state": "pending", "current": null }, // approved | corrected | carried_over
+  "comparison": "changed",                  // new | unchanged | changed | not_comparable
+  "previous": { "versionNumber": 1, "value": { "amount": "4815.00", "currency": "USD" }, "raw": "…", "quote": "…", "review": { "action": "approve" } }
+}
+```
+
+Review semantics: a correction never overwrites the extracted value; the UI shows the corrected value as effective and the extracted value beside it. Reviews are accepted only on values of a document's newest version; older versions are read-only history.
+
+## 7. Evidence algorithm
+
+The model returns, per field, `status` (`found` / `not_found`), `raw` (the value exactly as written) and `quote` (the shortest passage that contains the label and the value, usually one line). The model does not normalise values; our code does ([ADR 0006](adr/0006-evidence-quote-and-raw-verbatim-checks.md)).
+
+Validation for each expected field, in order (all pure functions in `packages/core`):
+
+1. Field missing from the response: gap `missing_from_response`.
+2. `status = not_found`: gap `not_found`, with the model's note as detail. Never a guess.
+3. Locate `quote` in the version's `parsed_text` with whitespace normalisation only: every maximal run of Unicode whitespace becomes one space on both sides, and the quote is trimmed. Matching is exact and case-sensitive. No match: gap `quote_not_in_text`; the rejected quote is kept for the reviewer to see.
+4. `raw` must occur inside the normalised quote. Otherwise: gap `raw_not_in_quote`.
+5. Normalise `raw` by field type. Failure (for example an ambiguous `03/04/2025`): gap `unparseable_value`.
+6. Otherwise the value is `found`, stored with `quote_start`/`quote_end` mapped back to offsets in the original `parsed_text` (a normalised-to-original index map) and the number of occurrences.
+
+Canonical values (equality for carry-over is deep equality of these):
+
+| Type | Raw examples | Canonical |
+|---|---|---|
+| `string` | `MERIDIAN OFFICE SUPPLIES LLC` | whitespace-collapsed string |
+| `date` | `2025-09-14`, `March 1, 2025` | `"2025-03-01"`; all-numeric dates other than ISO are rejected as ambiguous |
+| `money` | `$5,230.29`, `$1,985` | `{ "amount": "5230.29", "currency": "USD" }`, decimal string, `$` read as USD |
+| `number` | `24`, `twenty-four (24)` | `"24"` when exactly one numeric token is present |
+| `percent` | `4.2%` | `"4.2"` |
+
+Two verbatim checks mean the model cannot introduce a value that is not literally in the document; prompt injection inside a document can at most make it choose a different verbatim string, which a reviewer still has to approve. The parsed text comes from unpdf (`pdf.js`, evaluation disabled); a spike on the fixtures showed it keeps line structure and collapses column padding ([ADR 0013](adr/0013-pdf-text-extraction-with-unpdf.md)). The lease's `twenty-four (24)\nmonths` shows why newlines must match spaces.
+
+## 8. Re-extraction and carry-over
+
+When version N commits, inside the same transaction:
+
+1. **Baseline** = the newest version M < N of the same document whose run is `extracted`. None: every value is `comparison = new`, pending.
+2. For each field, with `prev` = the baseline value and `cur` = the new value:
+   - Both `found`, `canonical(cur.value) == canonical(prev.value)` (extracted values, not corrected ones), and `normalise(prev.quote)` occurs in `normalise(N.parsed_text)`: `comparison = unchanged`. If `prev` has an effective review, insert a copy on `cur` with `origin = carried_over` and `carried_from_review_id = prev review`.
+   - Either side is a gap: `comparison = not_comparable`, pending. A gap has no evidence to anchor on, so absence is re-confirmed.
+   - Otherwise: `comparison = changed`, pending.
+   - Always set `previous_value_id = prev.id` so the UI can show the previous value and review.
+
+Why this holds up ([ADR 0008](adr/0008-carry-over-rule.md)):
+
+- **Text moving around does not matter.** The check is "does the old evidence still exist anywhere", not "at the same offset", so inserted paragraphs and reflowed columns do not reset reviews.
+- **A different but equivalent quote is tolerated.** We test the *old* quote against the *new text*, never quote against quote. If the model picks `INV-2025-0847` this time and `Invoice Number: INV-2025-0847` last time, the old passage still exists and the value is equal, so the review carries.
+- **Both conditions are needed.** Same value but evidence gone means the passage the reviewer approved no longer exists. Evidence present but a different value means the model read something else this time. Either way a human looks again.
+- **Corrections carry too.** If the reviewer corrected v1 and v2's extraction and evidence are unchanged, the correction still applies.
+- **On the fixtures**: v2 changes the due date (`Due Date: 2025-10-14` is gone) and the total (`Total Due: $5,230.29` is gone). Invoice number, issue date and vendor carry over. The reviewer sees exactly two pending values.
+- **Known limit**: a very short quote (for example a bare `24`) can survive in unrelated text. Value equality still has to hold, and the prompt asks for label-plus-value lines. A property test covers shifted text; a fixture test covers the brief's two-change case.
+
+**Concurrent versions** ([ADR 0009](adr/0009-supersede-older-runs-when-a-new-version-arrives.md)): uploading version N+1 makes it current immediately and, in the same transaction, marks every `queued`/`extracting` run of older versions `superseded`. A worker still running an older version finds its heartbeat or commit fenced out and discards its result. So the baseline for N+1 is always fixed before N+1 starts, regardless of which worker finishes first, and no LLM call is spent on a version nobody will review. Superseded versions remain queryable.
+
+## 9. Failure modes
+
+| Failure (from the brief or found in design) | Outcome | Mechanism |
+|---|---|---|
+| LLM is slow when a user uploads | Upload returns in one DB round trip with `queued` | No parsing or LLM in the request path |
+| `docker compose restart` mid-extraction | Completes after restart | SIGTERM: worker stops claiming, aborts the in-flight call after the grace period, releases the lease (`extracting` to `queued`); the reconciler re-adds on start |
+| Worker container killed (SIGKILL) mid-extraction | Completes, or `failed` with reason after 3 attempts | Lease expires within 30 s; the reconciler re-adds; next claim is attempt + 1 |
+| Same version extracted twice (retry, crash recovery, double click, duplicate job) | One set of values | Partial unique indexes, guarded claim, fencing, unique `(version, field)` |
+| LLM 429 / 5xx / overloaded / timeout | Retried with backoff, then `failed` and retryable | Error taxonomy in `core`; attempts counted in Postgres |
+| LLM auth error, bad request, refusal, truncated output | `failed` immediately with the reason | Classified as permanent |
+| PDF cannot be parsed, or has no text layer | `failed` with reason (`pdf_unreadable`, `no_text`) | Parsing runs inside the run; the upload only checks size and `%PDF-` magic bytes |
+| Redis `FLUSHALL` then restart | Nothing lost; mid-extraction documents complete | Postgres untouched; reconciler re-adds `queued` and expired-lease runs; an in-flight worker still commits through its valid lease |
+| Redis down during upload | Upload succeeds; extraction starts when Redis returns | Commit-then-enqueue, fail-fast producer, reconciler |
+| Postgres down | API returns 503; nothing half-written | Readiness fails; jobs error and are retried by BullMQ; leases expire and recovery resumes |
+| Worker dies after the LLM answered, before commit | Re-run (one extra LLM call), same outcome | Single commit transaction; nothing partial |
+| Worker dies after commit, before BullMQ acknowledges | No-op on redelivery | Run is terminal; claim matches nothing |
+| Model invents a quote | Gap `quote_not_in_text` with the rejected quote visible | Verbatim check against this version's text |
+| Model quotes a real line but reports another value | Gap `raw_not_in_quote` | Raw-in-quote check |
+| Field absent from the document (`median_household_income`) | Gap `not_found` with the model's note | Explicit status in the output schema |
+| New version while the previous one is extracting | New version becomes current; older run `superseded` | Supersede in the upload transaction; fencing; heartbeat abort |
+| Two new versions uploaded at the same moment | Both stored as N+1 and N+2; N+1's run superseded | Atomic version counter on the document row |
+| Review of an older version | `409 VERSION_NOT_CURRENT` | Service check |
+| Several worker replicas reconcile at once | No duplicates | Job-id dedupe plus guarded claim |
+| Prompt injection inside a PDF | Cannot create unverifiable values | Document passed as delimited data; schema-constrained output; both verbatim checks; every value needs human review |
+
+## 10. Testing strategy
+
+Tests prove behaviour; the cheapest test that proves a behaviour wins. Vitest everywhere.
+
+| Layer | Runs against | Covers |
+|---|---|---|
+| Unit (`packages/core`) | Pure functions, no I/O | Whitespace-normalised location and offset mapping; each gap reason; every normaliser; carry-over on the real v1/v2 fixture text (exactly due date and total change); shifted-text and equivalent-quote cases; claim and transition rules; prompt and schema snapshots; a check that the field catalogue matches `fixtures/expected-fields.json` |
+| Integration (`db`, `api`, `worker`) | Real Postgres and Redis (CI service containers, local Compose), fake LLM adapter | Upload is a single transaction and returns before any extraction; duplicate and concurrent jobs produce one value set; lease expiry and recovery; attempts bounded across a Redis flush; `FLUSHALL` while queued and while extracting; Redis down at upload; permanent and retryable LLM errors; hallucinated quote; supersede race; v1 to v2 carry-over; review rules; partial indexes present |
+| API contract | Fastify `inject` | Status codes, problem details, zod response schemas |
+| LLM contract (opt-in) | Real Anthropic API, needs a key, not in CI | The three fixtures produce the expected values and the market report's income field is a gap; costs cents |
+| System smoke | `docker compose up` | Health checks pass, seed extracted, upload v2 of the invoice, two pending values |
+
+Every bug gets a failing test first. Failure-mode tests drive the worker's processor function directly, so duplicate delivery and crashes are deterministic rather than timing-dependent.
+
+## 11. What changes at 10,000 documents
+
+- **Storage**: PDFs move to object storage keyed by SHA-256; Postgres keeps metadata. Old attempts' raw responses move to cold storage after N days.
+- **Throughput and cost**: BullMQ concurrency and a rate limiter sized to the Anthropic rate limits; per-document-type model choice measured against reviewer corrections (Claude Haiku 5.5 costs a fortieth of Claude Opus 5.5 per token); the Message Batches API (50% cheaper) for backfills and re-extraction sweeps; prompt caching for the system prompt and schema once they exceed the cacheable minimum.
+- **Reconciler**: a single leader (Postgres advisory lock) scanning an index on `(status, lease_expires_at)` and re-adding in bulk, instead of every replica scanning.
+- **Reads**: keyset pagination and filters (needs review, failed) on the list; progress counts maintained per version instead of aggregated per request; ETag on polled endpoints, or server-sent events once many reviewers watch the same queue.
+- **Documents**: longer PDFs need page-aware chunking and page numbers in evidence; scanned PDFs need OCR; document types become data, not code.
+- **Operations**: auth and reviewer identity on every review, audit export, metrics (queue depth, run latency, failure and gap rate per field, correction rate per field as the model-quality signal), tracing across API, queue and worker, PgBouncer.
+
+## 12. Changes from the initial plan
+
+The initial plan (eleven decisions in the Step 0 brief) is kept with these changes, each with an ADR:
+
+1. Added `packages/contracts` so `web` never depends on `db` or `core`; `db` also owns the guarded data-access functions ([ADR 0001](adr/0001-monorepo-layout-and-package-boundaries.md)).
+2. Superseding cancels older runs at upload time instead of letting them settle ([ADR 0009](adr/0009-supersede-older-runs-when-a-new-version-arrives.md)).
+3. The model returns `raw` as well as `quote`; our code normalises `raw`, and `raw` must appear in the quote ([ADR 0006](adr/0006-evidence-quote-and-raw-verbatim-checks.md)).
+4. Idempotency is enforced by partial unique indexes and fencing tokens as well as the commit guard; the retry budget lives in Postgres ([ADR 0005](adr/0005-leases-with-fencing-tokens.md)).
+5. Finished BullMQ jobs are removed immediately, the producer fails fast, and the reconciler is a timer, not a BullMQ scheduler ([ADR 0004](adr/0004-run-row-is-the-outbox-reconciler-re-enqueues.md)).
+6. Parsing happens in the worker as part of the run, so a parse failure is a visible `failed` state ([ADR 0010](adr/0010-parse-in-the-worker-store-text-once.md)).
+7. Prompt and response are logged per attempt rather than per run ([ADR 0011](adr/0011-llm-structured-output-and-attempt-log.md)).
+8. Carry-over compares extracted values, not corrected ones; gaps never carry over ([ADR 0008](adr/0008-carry-over-rule.md)).
+9. Toolchain pins differ from "latest" where the latest breaks something we verified: pnpm 10 (not 12), ESLint 9 (not 10), TypeScript 6 (not 7) ([ADR 0002](adr/0002-toolchain-and-version-pins.md)).
